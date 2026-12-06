@@ -24,6 +24,7 @@ export default function App() {
   const [authPassword,setAuthPassword] = useState('')
   const [authError,setAuthError] = useState('')
   const [authenticating,setAuthenticating] = useState(false)
+  const authenticationInFlightRef = useRef(false)
   const [showPasswordChange,setShowPasswordChange] = useState(false)
   const [currentPassword,setCurrentPassword] = useState('')
   const [newPassword,setNewPassword] = useState('')
@@ -139,6 +140,8 @@ export default function App() {
 
   async function submitAuthentication(event:FormEvent) {
     event.preventDefault()
+    if(authenticationInFlightRef.current)return
+    authenticationInFlightRef.current=true
     setAuthenticating(true); setAuthError('')
     try {
       const result = await api.login(authEmail,authPassword)
@@ -147,7 +150,7 @@ export default function App() {
       setAuthPassword('')
     } catch (e) {
       setAuthError(e instanceof Error ? e.message : 'Authentication failed')
-    } finally { setAuthenticating(false) }
+    } finally { authenticationInFlightRef.current=false; setAuthenticating(false) }
   }
 
   async function signOut() {

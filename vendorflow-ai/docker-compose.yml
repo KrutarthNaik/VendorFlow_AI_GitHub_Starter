@@ -15,10 +15,11 @@ services:
 
   backend:
     build: ./backend
+    env_file: ./backend/.env
     environment:
       DATABASE_URL: postgresql+psycopg://vendorflow:vendorflow_dev_password@db:5432/vendorflow
       UPLOAD_DIR: /app/uploads
-      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:8080
+      ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080
     ports:
       - "8000:8000"
     volumes:
@@ -31,7 +32,7 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: http://localhost:8000/api/v1
+        VITE_API_URL: ${VITE_API_URL:-}
     ports:
       - "8080:80"
     depends_on:

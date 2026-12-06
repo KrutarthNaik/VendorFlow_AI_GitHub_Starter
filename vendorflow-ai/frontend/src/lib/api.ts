@@ -1,4 +1,5 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const apiHost = window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname
+const API_BASE = (import.meta.env.VITE_API_URL || `${window.location.protocol}//${apiHost}:8000/api/v1`).replace(/\/+$/, '')
 let authToken: string | null = null
 
 export type UserRole = 'ADMIN'|'REQUESTER'|'APPROVER'
@@ -15,12 +16,20 @@ export function setAuthToken(token:string|null) {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
   if (authToken) headers.set('Authorization',`Bearer ${authToken}`)
-  const response = await fetch(`${API_BASE}${path}`, {...options,headers})
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {...options,headers})
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('Cannot connect to the server. Please verify the backend is running.')
+    throw error
+  }
   if (response.status===401 && authToken && path!=='/auth/login') {
     setAuthToken(null)
     window.dispatchEvent(new Event('vendorflow:session-expired'))
   }
   if (!response.ok) {
+    if (response.status >= 500) throw new Error('Server error. Please try again.')
+    if (path === '/auth/login' && response.status === 401) throw new Error('Incorrect email or password.')
     let message = `Request failed (${response.status})`
     try { const body = await response.json(); message = body.detail || message } catch { /* keep fallback */ }
     throw new Error(message)

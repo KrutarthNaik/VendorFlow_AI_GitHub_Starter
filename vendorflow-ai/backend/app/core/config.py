@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     aws_s3_server_side_encryption: str = "AES256"
     aws_s3_kms_key_id: str = ""
     max_upload_mb: int = 10
-    allowed_origins: str = "http://localhost:5173"
+    allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
     use_llm: bool = False
@@ -32,7 +32,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+        origins = {origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()}
+        for origin in tuple(origins):
+            if origin.startswith("http://localhost:"):
+                origins.add(origin.replace("http://localhost:", "http://127.0.0.1:", 1))
+            elif origin.startswith("http://127.0.0.1:"):
+                origins.add(origin.replace("http://127.0.0.1:", "http://localhost:", 1))
+        return sorted(origins)
 
 
 @lru_cache

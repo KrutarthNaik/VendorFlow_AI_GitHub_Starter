@@ -201,7 +201,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             headers={"Retry-After": str(retry_after)},
         )
     user = db.query(models.User).filter_by(email=payload.email).first()
-    if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+    if user is None or not verify_password(payload.password, user.password_hash):
         retry_after = login_rate_limiter.record_failure(
             rate_keys,
             (
@@ -216,6 +216,8 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
                 headers={"Retry-After": str(retry_after)},
             )
         raise HTTPException(401, "Invalid email or password", headers={"WWW-Authenticate": "Bearer"})
+    if not user.is_active:
+        raise HTTPException(403, "This account is inactive. Contact your workspace administrator.")
     login_rate_limiter.clear_keys((email_key,))
     return {"user": user_dict(user), "access_token": create_user_access_token(user), "token_type": "bearer"}
 

@@ -992,3 +992,51 @@ def test_historical_decisions_can_be_archived_without_deleting_approval_history(
     assert detail["approvals"][0]["status"] == "REJECTED"
     assert any(event["event_type"] == "REQUEST_ARCHIVED" for event in client.get(f"/api/v1/purchase-requests/{request_id}/audit").json())
     assert client.post(f"/api/v1/purchase-requests/{request_id}/analyze").status_code == 409
+
+
+def test_login_distinguishes_invalid_and_inactive_accounts_and_returns_usable_token():
+    login_rate_limiter.clear()
+    invalid = client.post("/api/v1/auth/login", json={
+        "email": "admin@example.test", "password": "incorrect-password",
+    })
+    assert invalid.status_code == 401
+
+    valid = client.post("/api/v1/auth/login", json={
+        "email": "admin@example.test", "password": "test-admin-password-123",
+    })
+    assert valid.status_code == 200
+    body = valid.json()
+    assert body["token_type"] == "bearer"
+    assert body["user"]["role"] == "ADMIN"
+    authenticated = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert authenticated.status_code == 200
+    assert authenticated.json()["role"] == "ADMIN"
+
+    inactive_email = f"inactive-{uuid.uuid4().hex}@example.test"
+    with TestingSessionLocal() as db:
+        db.add(models.User(
+            email=inactive_email,
+            full_name="Inactive Test User",
+            password_hash=hash_password("secure-test-password-123"),
+            role="REQUESTER",
+            is_active=False,
+        ))
+        db.commit()
+    inactive = client.post("/api/v1/auth/login", json={
+        "email": inactive_email, "password": "secure-test-password-123",
+    })
+    assert inactive.status_code == 403
+    assert "account is inactive" in inactive.json()["detail"].lower()
+
+
+def test_login_preflight_allows_localhost_and_ipv4_frontend_origins():
+    for origin in ("http://localhost:5173", "http://127.0.0.1:5173"):
+        response = client.options("/api/v1/auth/login", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        })
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == origin
+        assert "POST" in response.headers["access-control-allow-methods"]
+        assert "content-type" in response.headers["access-control-allow-headers"].lower()
