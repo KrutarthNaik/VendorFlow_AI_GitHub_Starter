@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Activity, BadgeCheck, BarChart3, Bot, Building2, Check, ChevronRight, CircleAlert, ClipboardList, FileCheck2, FileUp, GitBranch, KeyRound, LoaderCircle, LogOut, Plus, RefreshCw, ShieldCheck, Sparkles, UploadCloud, Users, X } from 'lucide-react'
-import { api, setAuthToken, type Analysis, type Analytics, type Audit, type CurrentUser, type ManagedUser, type PurchaseRequest, type Quote, type QuoteReviewPayload, type SupplierPerformanceSummary, type SupplierProfile, type SupplierSummary, type UserRole } from './lib/api'
+import { api, setAuthToken, type Analysis, type Analytics, type Audit, type CurrentUser, type ManagedUser, type ProcurementSettings, type PurchaseRequest, type Quote, type QuoteReviewPayload, type SupplierPerformanceSummary, type SupplierProfile, type SupplierSummary, type UserRole } from './lib/api'
 import './performance.css'
 
 const money = (value:number, currency='INR') => new Intl.NumberFormat('en-IN', {style:'currency',currency,maximumFractionDigits:0}).format(value)
@@ -17,7 +17,7 @@ const fieldSourceLabel = (source?:string, reported?:boolean) => {
 }
 
 export default function App() {
-  const [activeView,setActiveView] = useState<'procurement'|'suppliers'|'analytics'|'users'>('procurement')
+  const [activeView,setActiveView] = useState<'procurement'|'suppliers'|'analytics'|'users'|'settings'>('procurement')
   const [currentUser,setCurrentUser] = useState<CurrentUser|null>(null)
   const [authReady,setAuthReady] = useState(false)
   const [authEmail,setAuthEmail] = useState('')
@@ -146,7 +146,10 @@ export default function App() {
     } finally { setAuthenticating(false) }
   }
 
-  function signOut() {
+  async function signOut() {
+    let logoutError = ''
+    try { await api.logout() }
+    catch(e) { logoutError = e instanceof Error ? e.message : 'Could not revoke the current session' }
     selectionVersionRef.current += 1
     setAuthToken(null)
     setCurrentUser(null)
@@ -155,6 +158,7 @@ export default function App() {
     setItems([])
     setAnalysis(null)
     selectedRequestIdRef.current = null
+    if (logoutError) setAuthError(`Signed out locally, but server logout failed: ${logoutError}`)
   }
 
   async function submitPasswordChange(event:FormEvent) {
@@ -294,7 +298,7 @@ export default function App() {
   if (!currentUser) return <AuthScreen email={authEmail} setEmail={setAuthEmail} password={authPassword} setPassword={setAuthPassword} error={authError} submitting={authenticating} onSubmit={submitAuthentication}/>
   const user = currentUser
   const canRequest = user.role==='REQUESTER' || user.role==='ADMIN'
-  const canReview = user.role==='REVIEWER' || user.role==='ADMIN'
+  const canReview = user.role==='REQUESTER' || user.role==='ADMIN'
   const canApprove = user.role==='APPROVER' || user.role==='ADMIN'
 
   return <div className="app-shell">
@@ -304,12 +308,13 @@ export default function App() {
       <button className={`nav-item ${activeView==='procurement'?'active':''}`} onClick={()=>setActiveView('procurement')}><ClipboardList size={17}/> Procurement</button>
       <button className={`nav-item ${activeView==='suppliers'?'active':''}`} onClick={()=>void openSupplierDirectory()}><Building2 size={17}/> Vendors</button>
       {user.role==='ADMIN'&&<button className={`nav-item ${activeView==='users'?'active':''}`} onClick={()=>setActiveView('users')}><Users size={17}/> User accounts</button>}
+      {user.role==='ADMIN'&&<button className={`nav-item ${activeView==='settings'?'active':''}`} onClick={()=>setActiveView('settings')}><ShieldCheck size={17}/> Procurement settings</button>}
       <button className={`nav-item ${activeView==='analytics'?'active':''}`} onClick={()=>setActiveView('analytics')}><BarChart3 size={17}/> Analytics</button>
       <div className="sidebar-bottom"><div className="user-avatar">{user.full_name.slice(0,2).toUpperCase()}</div><div><strong>{user.full_name}</strong><small>{user.role.replaceAll('_',' ')}</small></div><button className="icon-button" onClick={()=>setShowPasswordChange(true)} title="Change password"><KeyRound size={15}/></button><button className="icon-button" onClick={signOut} title="Sign out"><LogOut size={15}/></button><span className={`connection-dot ${backendOnline?'online':''}`} title={backendOnline?'Backend connected':'Backend offline'}/></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div><div className="eyebrow">OPERATIONS / {activeView==='procurement'?'PROCUREMENT':activeView==='suppliers'?'SUPPLIERS':activeView==='analytics'?'ANALYTICS':'USER ACCOUNTS'}</div><h1>{activeView==='procurement'?'Procurement workspace':activeView==='suppliers'?'Supplier directory':activeView==='analytics'?'Procurement analytics':'User accounts'}</h1><p>{activeView==='procurement'?'Turn supplier documents into clear, auditable decisions.':activeView==='suppliers'?'Review supplier history from completed orders.':activeView==='analytics'?'Track requests, recommended spend, quote savings and supplier outcomes.':'Manage workspace access and roles.'}</p></div><div className="top-actions"><span className={`system-status ${backendOnline?'':'offline'}`}><i/> {backendOnline?'System operational':'Backend offline'}</span>{activeView==='procurement'&&<button className="icon-button" onClick={()=>void refresh()} title="Refresh"><RefreshCw size={17}/></button>}{activeView==='suppliers'&&<button className="icon-button" onClick={()=>void openSupplierDirectory()} title="Refresh"><RefreshCw size={17}/></button>}{activeView==='procurement'&&canRequest&&<button className="primary-button" onClick={()=>setShowCreate(true)}><Plus size={17}/> New request</button>}</div></header>
+      <header className="topbar"><div><div className="eyebrow">OPERATIONS / {activeView==='procurement'?'PROCUREMENT':activeView==='suppliers'?'SUPPLIERS':activeView==='analytics'?'ANALYTICS':activeView==='settings'?'PROCUREMENT SETTINGS':'USER ACCOUNTS'}</div><h1>{activeView==='procurement'?'Procurement workspace':activeView==='suppliers'?'Supplier directory':activeView==='analytics'?'Procurement analytics':activeView==='settings'?'Procurement settings':'User accounts'}</h1><p>{activeView==='procurement'?'Turn supplier documents into clear, auditable decisions.':activeView==='suppliers'?'Review supplier history from completed orders.':activeView==='analytics'?'Track requests, recommended spend, quote savings and supplier outcomes.':activeView==='settings'?'Configure procurement policy thresholds.':'Manage workspace access and roles.'}</p></div><div className="top-actions"><span className={`system-status ${backendOnline?'':'offline'}`}><i/> {backendOnline?'System operational':'Backend offline'}</span>{activeView==='procurement'&&<button className="icon-button" onClick={()=>void refresh()} title="Refresh"><RefreshCw size={17}/></button>}{activeView==='suppliers'&&<button className="icon-button" onClick={()=>void openSupplierDirectory()} title="Refresh"><RefreshCw size={17}/></button>}{activeView==='procurement'&&canRequest&&<button className="primary-button" onClick={()=>setShowCreate(true)}><Plus size={17}/> New request</button>}</div></header>
       {error && <div className="alert error"><CircleAlert size={17}/><span>{error}</span><button onClick={()=>setError('')}><X size={16}/></button></div>}
       {notice && <div className="alert success"><Check size={17}/><span>{notice}</span><button onClick={()=>setNotice('')}><X size={16}/></button></div>}
 
@@ -408,7 +413,7 @@ export default function App() {
             </>}
           </section>
         </div>}
-      </section> : <UserManagementPanel currentUser={user}/>}
+      </section> : activeView==='users' ? <UserManagementPanel currentUser={user}/> : <ProcurementSettingsPanel/>}
       <footer className="footer"><span>VendorFlow AI · Portfolio MVP</span><span><ShieldCheck size={14}/> Decision support only — purchases require human approval.</span></footer>
     </main>
 
@@ -521,6 +526,53 @@ function AuthScreen({email,setEmail,password,setPassword,error,submitting,onSubm
   </main>
 }
 
+function ProcurementSettingsPanel() {
+  const [settings,setSettings] = useState<ProcurementSettings|null>(null)
+  const [minimumSupplierCount,setMinimumSupplierCount] = useState('2')
+  const [loading,setLoading] = useState(true)
+  const [saving,setSaving] = useState(false)
+  const [error,setError] = useState('')
+  const [notice,setNotice] = useState('')
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true); setError('')
+    try {
+      const current = await api.procurementSettings()
+      setSettings(current)
+      setMinimumSupplierCount(String(current.minimum_supplier_count))
+    } catch(e) { setError(e instanceof Error?e.message:'Could not load procurement settings') }
+    finally { setLoading(false) }
+  },[])
+  useEffect(()=>{void loadSettings()},[loadSettings])
+
+  async function saveSettings(event:FormEvent) {
+    event.preventDefault()
+    const count = Number(minimumSupplierCount)
+    if (!Number.isInteger(count) || count < 2 || count > 100) {
+      setError('Enter a whole number between 2 and 100.')
+      return
+    }
+    setSaving(true); setError(''); setNotice('')
+    try {
+      const updated = await api.updateProcurementSettings({minimum_supplier_count:count})
+      setSettings(updated)
+      setMinimumSupplierCount(String(updated.minimum_supplier_count))
+      setNotice('Procurement policy settings saved.')
+    } catch(e) { setError(e instanceof Error?e.message:'Could not save procurement settings') }
+    finally { setSaving(false) }
+  }
+
+  return <section className="user-admin panel">
+    <div className="user-admin-heading"><div><h2>Supplier eligibility policy</h2><p>Set the minimum number of distinct eligible suppliers required for analysis and approval.</p></div><button className="secondary-button" disabled={loading} onClick={()=>void loadSettings()}><RefreshCw size={15}/> Refresh</button></div>
+    {error&&<div className="auth-error">{error}</div>}
+    {notice&&<div className="user-admin-notice">{notice}</div>}
+    <form className="user-create-form" onSubmit={saveSettings}>
+      <label>Minimum eligible suppliers<input type="number" min="2" max="100" step="1" required value={minimumSupplierCount} onChange={event=>setMinimumSupplierCount(event.target.value)}/><small>At least 2 and at most 100 distinct suppliers.</small></label>
+      <button className="primary-button" disabled={loading||saving||settings?.minimum_supplier_count===Number(minimumSupplierCount)}>{saving?<LoaderCircle className="spin" size={15}/>:<Check size={15}/>} Save policy</button>
+    </form>
+  </section>
+}
+
 function UserManagementPanel({currentUser}:{currentUser:CurrentUser}) {
   const [users,setUsers] = useState<ManagedUser[]>([])
   const [loading,setLoading] = useState(true)
@@ -565,7 +617,7 @@ function UserManagementPanel({currentUser}:{currentUser:CurrentUser}) {
         <label>Full name<input required minLength={2} maxLength={120} value={form.full_name} onChange={e=>setForm({...form,full_name:e.target.value})}/></label>
         <label>Email<input type="email" required maxLength={254} value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label>
         <label>Temporary password<input type="password" required minLength={12} maxLength={256} value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/><small>At least 12 characters; share securely and ask the user to change it.</small></label>
-        <label>Role<select value={form.role} onChange={e=>setForm({...form,role:e.target.value as Exclude<UserRole,'ADMIN'>})}><option value="REQUESTER">Requester</option><option value="REVIEWER">Reviewer</option><option value="APPROVER">Approver</option></select></label>
+        <label>Role<select value={form.role} onChange={e=>setForm({...form,role:e.target.value as Exclude<UserRole,'ADMIN'>})}><option value="REQUESTER">Requester</option><option value="APPROVER">Approver</option></select></label>
         <button className="primary-button" disabled={saving}>{saving?<LoaderCircle className="spin" size={15}/>:<Plus size={15}/>} Create account</button>
       </form>
       <div className="user-admin-list">
@@ -590,7 +642,6 @@ function QuoteReviewPanel({requestId,quote,disabled,onSave}:{requestId:number;qu
   const [saving,setSaving] = useState(false)
   const [error,setError] = useState('')
   const [form,setForm] = useState({
-    reviewer:'demo.reviewer',
     currency:isSupportedCurrency(quote.currency)?quote.currency:'',
     subtotal:String(quote.subtotal),
     tax_amount:String(quote.tax_amount),
@@ -605,7 +656,6 @@ function QuoteReviewPanel({requestId,quote,disabled,onSave}:{requestId:number;qu
   })
 
   useEffect(()=>setForm({
-    reviewer:'demo.reviewer',
     currency:isSupportedCurrency(quote.currency)?quote.currency:'',
     subtotal:String(quote.subtotal),
     tax_amount:String(quote.tax_amount),
@@ -627,7 +677,6 @@ function QuoteReviewPanel({requestId,quote,disabled,onSave}:{requestId:number;qu
       await onSave({
         source_document_checked:true,
         currency:form.currency,
-        reviewer:form.reviewer,
         subtotal:Number(form.subtotal),
         tax_amount:Number(form.tax_amount),
         shipping_amount:Number(form.shipping_amount),
@@ -666,7 +715,6 @@ function QuoteReviewPanel({requestId,quote,disabled,onSave}:{requestId:number;qu
           <label>Specification match (%) <small>{fieldSourceLabel(quote.field_sources?.specification_match)}</small><input type="number" min="0" max="100" step="0.1" required value={form.specification_match} onChange={e=>setForm({...form,specification_match:e.target.value})}/></label>
           <label>GST type <small>{fieldSourceLabel(quote.field_sources?.gst_type)}</small><select value={form.gst_type} onChange={e=>setForm({...form,gst_type:e.target.value as Quote['gst_type']})}><option value="UNSPECIFIED">Not specified</option><option value="IGST">IGST</option><option value="CGST_SGST">CGST + SGST</option></select></label>
           <label>Supplier GSTIN <small>{fieldSourceLabel(quote.field_sources?.supplier_gstin)}</small><input maxLength={15} value={form.supplier_gstin} onChange={e=>setForm({...form,supplier_gstin:e.target.value.toUpperCase().replace(/\s/g,'')})} placeholder="Optional"/></label>
-          <label>Reviewer<input required minLength={2} maxLength={120} value={form.reviewer} onChange={e=>setForm({...form,reviewer:e.target.value})}/></label>
         </div>
         <label className="quote-source-confirm"><input type="checkbox" checked={form.source_document_checked} onChange={e=>setForm({...form,source_document_checked:e.target.checked})} required/> I checked these values against the original supplier quote.</label>
       </fieldset>

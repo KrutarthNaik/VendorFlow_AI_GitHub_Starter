@@ -17,6 +17,7 @@ from app.schemas.procurement import (
     ApprovalCreate,
     LoginRequest,
     PasswordChange,
+    ProcurementSettingsUpdate,
     QuoteReview,
     UserActiveUpdate,
     UserCreate,
@@ -101,6 +102,45 @@ def get_or_create_supplier(db: Session, name: str):
     return supplier
 
 
+def get_purchase_request_for_user(db: Session, request_id: int, user: models.User):
+    request = db.query(models.PurchaseRequest).filter_by(id=request_id).first()
+    if request is None:
+        raise HTTPException(404, "Purchase request not found")
+    if user.role == "REQUESTER" and request.created_by.casefold() != user.email.casefold():
+        raise HTTPException(404, "Purchase request not found")
+    return request
+
+
+def procurement_settings_dict(db: Session) -> dict:
+    config = db.query(models.ProcurementSettings).filter_by(id=1).first()
+    return {"minimum_supplier_count": config.minimum_supplier_count if config else 2}
+
+
+def supplier_performance_records(
+    db: Session,
+    user: models.User,
+    supplier_id: int | None = None,
+    vendor_key: str | None = None,
+):
+    query = db.query(models.SupplierPerformance)
+    if supplier_id is not None:
+        query = query.filter_by(supplier_id=supplier_id)
+    elif vendor_key is not None:
+        query = query.filter(
+            models.SupplierPerformance.supplier_id.is_(None),
+            func.lower(models.SupplierPerformance.vendor_name) == vendor_key,
+        )
+    if user.role == "REQUESTER":
+        query = query.join(
+            models.PurchaseOrder,
+            models.PurchaseOrder.id == models.SupplierPerformance.purchase_order_id,
+        ).join(
+            models.PurchaseRequest,
+            models.PurchaseRequest.id == models.PurchaseOrder.purchase_request_id,
+        ).filter(models.PurchaseRequest.created_by == user.email)
+    return query.order_by(models.SupplierPerformance.created_at.desc()).all()
+
+
 def supplier_summary(supplier, records):
     ratings = [record.quality_rating for record in records if record.quality_rating is not None]
     count = len(records)
@@ -175,6 +215,16 @@ def current_account(user: models.User = Depends(get_current_user)):
     return user_dict(user)
 
 
+@router.post("/auth/logout")
+def logout(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user.token_version += 1
+    db.commit()
+    return {"status": "logged_out"}
+
+
 @router.post("/auth/password")
 def change_password(
     payload: PasswordChange,
@@ -243,6 +293,30 @@ def set_user_active(
     return user_dict(user)
 
 
+@router.get("/procurement-settings")
+def get_procurement_settings(
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_roles("ADMIN")),
+):
+    return procurement_settings_dict(db)
+
+
+@router.put("/procurement-settings")
+def update_procurement_settings(
+    payload: ProcurementSettingsUpdate,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_roles("ADMIN")),
+):
+    config = db.query(models.ProcurementSettings).filter_by(id=1).first()
+    if config is None:
+        config = models.ProcurementSettings(id=1)
+        db.add(config)
+    config.minimum_supplier_count = payload.minimum_supplier_count
+    db.commit()
+    db.refresh(config)
+    return procurement_settings_dict(db)
+
+
 @router.post("/purchase-requests")
 def create_request(
     payload: PurchaseRequestCreate,
@@ -268,9 +342,12 @@ def create_request(
 @router.get("/purchase-requests")
 def list_requests(
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
-    items = db.query(models.PurchaseRequest).order_by(models.PurchaseRequest.created_at.desc()).all()
+    query = db.query(models.PurchaseRequest)
+    if user.role == "REQUESTER":
+        query = query.filter(models.PurchaseRequest.created_by == user.email)
+    items = query.order_by(models.PurchaseRequest.created_at.desc()).all()
     return [request_dict(item) for item in items]
 
 
@@ -279,12 +356,14 @@ def get_analytics(
     start_date: date | None = None,
     end_date: date | None = None,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
     if start_date and end_date and end_date < start_date:
         raise HTTPException(422, "end_date must be on or after start_date")
 
     requests_query = db.query(models.PurchaseRequest)
+    if user.role == "REQUESTER":
+        requests_query = requests_query.filter(models.PurchaseRequest.created_by == user.email)
     if start_date:
         requests_query = requests_query.filter(
             models.PurchaseRequest.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
@@ -348,6 +427,11 @@ def get_analytics(
                 )
 
     performance_query = db.query(models.SupplierPerformance)
+    if user.role == "REQUESTER":
+        performance_query = performance_query.join(models.PurchaseOrder).join(
+            models.PurchaseRequest,
+            models.PurchaseRequest.id == models.PurchaseOrder.purchase_request_id,
+        ).filter(models.PurchaseRequest.created_by == user.email)
     if start_date:
         performance_query = performance_query.filter(
             models.SupplierPerformance.created_at >= datetime.combine(start_date, time.min, tzinfo=timezone.utc)
@@ -441,11 +525,9 @@ def get_analytics(
 def get_request(
     request_id: int,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
-    obj = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not obj:
-        raise HTTPException(404, "Purchase request not found")
+    obj = get_purchase_request_for_user(db, request_id, user)
     return {**request_dict(obj), "quotes": [quote_dict(q) for q in obj.quotes], "approvals": [{"id": a.id, "approver": a.approver, "status": a.status, "comment": a.comment, "decided_at": a.decided_at.isoformat()} for a in obj.approvals]}
 
 
@@ -462,9 +544,7 @@ async def upload_quote(
     user: models.User = Depends(require_roles("REQUESTER")),
     db: Session = Depends(get_db),
 ):
-    req = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not req:
-        raise HTTPException(404, "Purchase request not found")
+    req = get_purchase_request_for_user(db, request_id, user)
     if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
         raise HTTPException(409, "Quotes cannot be changed after the request is closed or approved")
     if gst_type not in {"IGST", "CGST_SGST", "UNSPECIFIED"}:
@@ -568,12 +648,10 @@ def review_quote(
     request_id: int,
     quote_id: int,
     payload: QuoteReview,
-    user: models.User = Depends(require_roles("REVIEWER")),
+    user: models.User = Depends(require_roles("REQUESTER")),
     db: Session = Depends(get_db),
 ):
-    req = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not req:
-        raise HTTPException(404, "Purchase request not found")
+    req = get_purchase_request_for_user(db, request_id, user)
     if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
         raise HTTPException(409, "Quotes cannot be reviewed after the request is closed or approved")
     quote = db.query(models.Quote).filter_by(id=quote_id, purchase_request_id=request_id).first()
@@ -646,8 +724,9 @@ def quote_document(
     request_id: int,
     quote_id: int,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
+    get_purchase_request_for_user(db, request_id, user)
     quote = db.query(models.Quote).filter_by(id=quote_id, purchase_request_id=request_id).first()
     if not quote:
         raise HTTPException(404, "Quote not found for this purchase request")
@@ -686,14 +765,13 @@ def analyze_request(
     db: Session = Depends(get_db),
     user: models.User = Depends(require_roles("REQUESTER")),
 ):
-    req = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not req:
-        raise HTTPException(404, "Purchase request not found")
+    req = get_purchase_request_for_user(db, request_id, user)
     if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
         raise HTTPException(409, "This request is rejected or finalized and cannot be analyzed")
     if len(req.quotes) < 2:
         raise HTTPException(400, "Upload at least two supplier quotations before analysis")
-    result = workflow.run(req, req.quotes)
+    minimum_supplier_count = procurement_settings_dict(db)["minimum_supplier_count"]
+    result = workflow.run(req, req.quotes, minimum_supplier_count=minimum_supplier_count)
     recommended = result["ranked_quotes"][0] if result["ranked_quotes"] else None
     existing = db.query(models.Recommendation).filter_by(purchase_request_id=request_id).first()
     if existing:
@@ -721,13 +799,14 @@ def decide_approval(
     user: models.User = Depends(require_roles("APPROVER")),
     db: Session = Depends(get_db),
 ):
-    req = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not req:
-        raise HTTPException(404, "Purchase request not found")
+    req = get_purchase_request_for_user(db, request_id, user)
+    if req.created_by.casefold() == user.email.casefold():
+        raise HTTPException(403, "You cannot approve or reject a purchase request you created")
     if req.status != "PENDING_APPROVAL" or not req.recommendation or not req.recommendation.policy_passed:
         raise HTTPException(409, "Request is not eligible for approval. Complete analysis and resolve policy checks first.")
-    if distinct_supplier_count(eligible_quotes(req, req.quotes)) < 2:
-        raise HTTPException(409, "At least two distinct eligible suppliers are required before approval")
+    minimum_supplier_count = procurement_settings_dict(db)["minimum_supplier_count"]
+    if distinct_supplier_count(eligible_quotes(req, req.quotes)) < minimum_supplier_count:
+        raise HTTPException(409, f"At least {minimum_supplier_count} distinct eligible suppliers are required before approval")
     approval = models.Approval(purchase_request_id=request_id, recommendation_id=req.recommendation.id, approver=user.email, status=payload.decision, comment=payload.comment)
     db.add(approval)
     if payload.decision == "APPROVED":
@@ -750,9 +829,7 @@ def create_draft_po(
     db: Session = Depends(get_db),
     user: models.User = Depends(require_roles("APPROVER")),
 ):
-    req = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id == request_id).first()
-    if not req:
-        raise HTTPException(404, "Purchase request not found")
+    req = get_purchase_request_for_user(db, request_id, user)
     existing = db.query(models.PurchaseOrder).filter_by(purchase_request_id=request_id).first()
     if existing:
         return po_dict(existing)
@@ -785,6 +862,9 @@ def record_supplier_performance(
     po = db.query(models.PurchaseOrder).filter_by(id=purchase_order_id).first()
     if not po:
         raise HTTPException(404, "Purchase order not found")
+    request = db.query(models.PurchaseRequest).filter_by(id=po.purchase_request_id).first()
+    if user.role == "REQUESTER" and request and request.created_by.casefold() != user.email.casefold():
+        raise HTTPException(404, "Purchase order not found")
     existing = db.query(models.SupplierPerformance).filter_by(purchase_order_id=purchase_order_id).first()
     if existing:
         raise HTTPException(409, "Supplier performance has already been recorded for this purchase order")
@@ -812,26 +892,23 @@ def record_supplier_performance(
 def get_supplier_performance(
     vendor_name: str,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
     vendor_key = normalize_supplier_name(vendor_name)
     if not vendor_key:
         raise HTTPException(400, "Vendor name must not be empty")
     supplier = db.query(models.Supplier).filter_by(normalized_name=vendor_key).first()
     if supplier:
-        records = db.query(models.SupplierPerformance).filter_by(supplier_id=supplier.id).order_by(models.SupplierPerformance.created_at.desc()).all()
+        records = supplier_performance_records(db, user, supplier_id=supplier.id)
     else:
-        records = db.query(models.SupplierPerformance).filter(
-            models.SupplierPerformance.supplier_id.is_(None),
-            func.lower(models.SupplierPerformance.vendor_name) == vendor_key,
-        ).order_by(models.SupplierPerformance.created_at.desc()).all()
+        records = supplier_performance_records(db, user, vendor_key=vendor_key)
         if records:
             supplier = get_or_create_supplier(db, vendor_name)
             for record in records:
                 record.supplier_id = supplier.id
                 record.vendor_name = supplier.name
             db.commit()
-            records = db.query(models.SupplierPerformance).filter_by(supplier_id=supplier.id).order_by(models.SupplierPerformance.created_at.desc()).all()
+            records = supplier_performance_records(db, user, supplier_id=supplier.id)
         else:
             return {
                 "id": None,
@@ -857,10 +934,10 @@ def get_supplier_performance(
 @router.get("/suppliers")
 def list_suppliers(
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
     suppliers = db.query(models.Supplier).order_by(models.Supplier.name.asc()).all()
-    records = db.query(models.SupplierPerformance).order_by(models.SupplierPerformance.created_at.desc()).all()
+    records = supplier_performance_records(db, user)
     records_by_supplier = {}
     for record in records:
         if record.supplier_id is not None:
@@ -953,12 +1030,12 @@ def update_supplier(
 def get_supplier_performance_by_id(
     supplier_id: int,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
     supplier = db.query(models.Supplier).filter_by(id=supplier_id).first()
     if not supplier:
         raise HTTPException(404, "Supplier profile not found")
-    records = db.query(models.SupplierPerformance).filter_by(supplier_id=supplier_id).order_by(models.SupplierPerformance.created_at.desc()).all()
+    records = supplier_performance_records(db, user, supplier_id=supplier_id)
     return supplier_summary(supplier, records)
 
 
@@ -966,9 +1043,8 @@ def get_supplier_performance_by_id(
 def get_audit(
     request_id: int,
     db: Session = Depends(get_db),
-    _: models.User = Depends(get_current_user),
+    user: models.User = Depends(get_current_user),
 ):
-    if not db.query(models.PurchaseRequest).filter_by(id=request_id).first():
-        raise HTTPException(404, "Purchase request not found")
+    get_purchase_request_for_user(db, request_id, user)
     events = db.query(models.AuditEvent).filter_by(purchase_request_id=request_id).order_by(models.AuditEvent.created_at.asc()).all()
     return [{"id": e.id, "actor": e.actor, "event_type": e.event_type, "message": e.message, "details": e.details, "created_at": e.created_at.isoformat()} for e in events]

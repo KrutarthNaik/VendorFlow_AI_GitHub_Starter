@@ -23,7 +23,7 @@ class PurchaseRequest(Base):
     delivery_state: Mapped[str | None] = mapped_column(String(80), nullable=True)
     delivery_pincode: Mapped[str | None] = mapped_column(String(6), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="DRAFT")
-    created_by: Mapped[str] = mapped_column(String(120), default="demo.user")
+    created_by: Mapped[str] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     quotes: Mapped[list["Quote"]] = relationship(back_populates="purchase_request", cascade="all, delete-orphan")
@@ -57,6 +57,13 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProcurementSettings(Base):
+    __tablename__ = "procurement_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    minimum_supplier_count: Mapped[int] = mapped_column(Integer, default=2)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class Quote(Base):

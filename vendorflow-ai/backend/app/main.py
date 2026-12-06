@@ -1,5 +1,7 @@
 from pathlib import Path
 from contextlib import asynccontextmanager
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
@@ -11,6 +13,8 @@ from app.services.authentication import initialize_bootstrap_admin
 from app.api.routes import router
 
 Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
+alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+command.upgrade(alembic_config, "head")
 Base.metadata.create_all(bind=engine)
 migrate_supplier_profiles()
 

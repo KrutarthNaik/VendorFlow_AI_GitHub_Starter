@@ -19,7 +19,6 @@ from app.db import models
 from app.db.database import get_db
 
 bearer_scheme = HTTPBearer(auto_error=False)
-TOKEN_TTL_SECONDS = 8 * 60 * 60
 PASSWORD_SCRYPT_N = 2**14
 
 
@@ -170,7 +169,7 @@ def create_user_access_token(user: models.User) -> str:
     payload = {
         "sub": str(user.id),
         "ver": user.token_version,
-        "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+        "exp": int(time.time()) + settings.auth_token_ttl_seconds,
     }
     return _sign_token(payload)
 

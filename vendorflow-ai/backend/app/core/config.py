@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     use_llm: bool = False
     auth_secret: str = ""
+    auth_token_ttl_seconds: int = Field(default=28800, ge=60, le=86400)
     auth_bootstrap_admin_email: str = ""
     auth_bootstrap_admin_name: str = "Workspace Administrator"
     auth_bootstrap_admin_password: str = ""

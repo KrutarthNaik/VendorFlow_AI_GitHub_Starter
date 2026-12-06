@@ -1,9 +1,10 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 let authToken: string | null = null
 
-export type UserRole = 'ADMIN'|'REQUESTER'|'REVIEWER'|'APPROVER'
+export type UserRole = 'ADMIN'|'REQUESTER'|'APPROVER'
 export type CurrentUser = {id:number;email:string;full_name:string;role:UserRole;is_active:boolean;created_at:string|null}
 export type ManagedUser = CurrentUser
+export type ProcurementSettings = {minimum_supplier_count:number}
 
 export function setAuthToken(token:string|null) {
   authToken = token
@@ -35,7 +36,7 @@ export type Quote = {
   source_document_checked: boolean; source_checked_by: string|null; source_checked_at: string|null;
 }
 export type QuoteReviewPayload = {
-  source_document_checked: true; currency: 'INR'|'USD'|'EUR'; reviewer: string; subtotal: number; tax_amount: number; shipping_amount: number; total_amount: number;
+  source_document_checked: true; currency: 'INR'|'USD'|'EUR'; subtotal: number; tax_amount: number; shipping_amount: number; total_amount: number;
   delivery_days: number; warranty_months: number; specification_match: number; gst_type: Quote['gst_type']; supplier_gstin: string;
 }
 export type Recommendation = {
@@ -73,6 +74,7 @@ export const api = {
   login: (email:string,password:string) =>
     request<{user:CurrentUser;access_token:string;token_type:string}>('/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})}),
   currentUser: () => request<CurrentUser>('/auth/me'),
+  logout: () => request<{status:string}>('/auth/logout',{method:'POST'}),
   changePassword: (current_password:string,new_password:string) =>
     request<{status:string;access_token:string;token_type:string}>('/auth/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password,new_password})}),
   listUsers: () => request<ManagedUser[]>('/users'),
@@ -80,6 +82,9 @@ export const api = {
     request<ManagedUser>('/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),
   setUserActive: (id:number,is_active:boolean) =>
     request<ManagedUser>(`/users/${id}/active`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active})}),
+  procurementSettings: () => request<ProcurementSettings>('/procurement-settings'),
+  updateProcurementSettings: (data:ProcurementSettings) =>
+    request<ProcurementSettings>('/procurement-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),
   listRequests: () => request<PurchaseRequest[]>('/purchase-requests'),
   analytics: (startDate:string,endDate:string) => {
     const params = new URLSearchParams()

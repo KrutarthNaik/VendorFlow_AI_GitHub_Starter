@@ -132,7 +132,7 @@ class UserCreate(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     full_name: str = Field(min_length=2, max_length=120)
     password: str = Field(min_length=12, max_length=256)
-    role: str = Field(pattern="^(REQUESTER|REVIEWER|APPROVER)$")
+    role: str = Field(pattern="^(ADMIN|REQUESTER|APPROVER)$")
 
     @field_validator("email")
     @classmethod
@@ -150,6 +150,10 @@ class UserCreate(BaseModel):
 
 class UserActiveUpdate(BaseModel):
     is_active: bool
+
+
+class ProcurementSettingsUpdate(BaseModel):
+    minimum_supplier_count: int = Field(ge=2, le=100)
 
 
 class PasswordChange(BaseModel):

@@ -2,8 +2,10 @@ from pathlib import Path
 from io import BytesIO
 import uuid
 from datetime import datetime, timedelta, timezone
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.db.database import Base, get_db
@@ -70,6 +72,23 @@ def create_account(email: str, role: str):
     return login.json()["access_token"]
 
 
+_workflow_approver_token = None
+
+
+def approve_request(request_id: int, decision: str, comment: str = ""):
+    global _workflow_approver_token
+    if _workflow_approver_token is None:
+        _workflow_approver_token = create_account(
+            f"workflow-approver-{uuid.uuid4().hex}@example.test",
+            "APPROVER",
+        )
+    return client.post(
+        f"/api/v1/purchase-requests/{request_id}/approval",
+        headers={"Authorization": f"Bearer {_workflow_approver_token}"},
+        json={"decision": decision, "comment": comment},
+    )
+
+
 def upload(request_id: int, vendor: str, filename: str, token: str | None = None):
     path = Path(__file__).parents[2] / "sample_data" / "quotations" / filename
     with path.open("rb") as file:
@@ -128,7 +147,7 @@ def test_full_procurement_flow_requires_approval_before_po():
     po_before_approval = client.post(f"/api/v1/purchase-requests/{request_id}/purchase-order")
     assert po_before_approval.status_code == 409
 
-    approval = client.post(f"/api/v1/purchase-requests/{request_id}/approval", json={"decision": "APPROVED", "approver": "test.approver", "comment": "Looks good"})
+    approval = approve_request(request_id, "APPROVED", "Looks good")
     assert approval.status_code == 200
     po_after_approval = client.post(f"/api/v1/purchase-requests/{request_id}/purchase-order")
     assert po_after_approval.status_code == 200
@@ -349,10 +368,7 @@ def test_analysis_and_approval_require_two_distinct_eligible_suppliers():
         request.status = "PENDING_APPROVAL"
         request.recommendation.policy_passed = True
         db.commit()
-    approval = client.post(
-        f"/api/v1/purchase-requests/{request_id}/approval",
-        json={"decision": "APPROVED"},
-    )
+    approval = approve_request(request_id, "APPROVED")
     assert approval.status_code == 409
 
 
@@ -388,10 +404,7 @@ def test_rejected_request_cannot_be_analyzed_or_modified():
     ]
     assert all(review_quote(request_id, quote).status_code == 200 for quote in quotes)
     assert client.post(f"/api/v1/purchase-requests/{request_id}/analyze").status_code == 200
-    rejected = client.post(
-        f"/api/v1/purchase-requests/{request_id}/approval",
-        json={"decision": "REJECTED"},
-    )
+    rejected = approve_request(request_id, "REJECTED")
     assert rejected.status_code == 200
     assert client.post(f"/api/v1/purchase-requests/{request_id}/analyze").status_code == 409
     assert upload(request_id, "Another Supplier", "01_nova_systems.txt").status_code == 409
@@ -562,6 +575,38 @@ def test_bootstrap_admin_comes_from_backend_settings(monkeypatch):
         bootstrap_engine.dispose()
 
 
+def test_auth_migration_preserves_existing_users_and_maps_legacy_roles(tmp_path, monkeypatch):
+    database_path = tmp_path / "legacy.sqlite"
+    legacy_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with legacy_engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR(254) NOT NULL, "
+            "password_hash VARCHAR(256) NOT NULL, role VARCHAR(24) NOT NULL)"
+        ))
+        connection.execute(text(
+            "INSERT INTO users (id, email, password_hash, role) "
+            "VALUES (1, 'legacy@example.test', 'existing-hash', 'REVIEWER')"
+        ))
+
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{database_path.as_posix()}")
+    alembic_config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+    command.upgrade(alembic_config, "head")
+
+    with legacy_engine.connect() as connection:
+        user = connection.execute(text(
+            "SELECT email, password_hash, role, full_name, is_active, token_version, created_at "
+            "FROM users WHERE id = 1"
+        )).one()
+        assert user.email == "legacy@example.test"
+        assert user.password_hash == "existing-hash"
+        assert user.role == "REQUESTER"
+        assert user.full_name == "Legacy user"
+        assert bool(user.is_active)
+        assert user.token_version == 0
+        assert user.created_at is not None
+    assert inspect(legacy_engine).has_table("procurement_settings")
+
+
 def test_login_rate_limit_blocks_repeated_bad_passwords():
     login_rate_limiter.clear()
     endpoint = "/api/v1/auth/login"
@@ -592,7 +637,7 @@ def test_authentication_and_role_permissions_are_enforced():
     }).status_code == 401
 
     requester_token = create_account(f"requester-{uuid.uuid4().hex}@example.test", "REQUESTER")
-    reviewer_token = create_account(f"reviewer-{uuid.uuid4().hex}@example.test", "REVIEWER")
+    second_requester_token = create_account(f"second-requester-{uuid.uuid4().hex}@example.test", "REQUESTER")
     approver_token = create_account(f"approver-{uuid.uuid4().hex}@example.test", "APPROVER")
 
     request_result = client.post(
@@ -610,9 +655,17 @@ def test_authentication_and_role_permissions_are_enforced():
 
     assert client.post(
         "/api/v1/purchase-requests",
-        headers={"Authorization": f"Bearer {reviewer_token}"},
+        headers={"Authorization": f"Bearer {approver_token}"},
         json={"title": "Forbidden request", "quantity": 1, "budget_amount": 1000},
     ).status_code == 403
+    assert client.get(
+        f"/api/v1/purchase-requests/{request_id}",
+        headers={"Authorization": f"Bearer {second_requester_token}"},
+    ).status_code == 404
+    assert client.get(
+        "/api/v1/purchase-requests",
+        headers={"Authorization": f"Bearer {second_requester_token}"},
+    ).json() == []
     assert client.post(
         f"/api/v1/purchase-requests/{request_id}/analyze",
         headers={"Authorization": f"Bearer {approver_token}"},
@@ -626,13 +679,45 @@ def test_authentication_and_role_permissions_are_enforced():
         "/api/v1/users",
         headers={"Authorization": f"Bearer {requester_token}"},
     ).status_code == 403
+    assert client.get(
+        "/api/v1/procurement-settings",
+        headers={"Authorization": f"Bearer {requester_token}"},
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/users",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "email": f"invalid-role-{uuid.uuid4().hex}@example.test",
+            "full_name": "Invalid Role",
+            "password": "secure-test-password-123",
+            "role": "REVIEWER",
+        },
+    ).status_code == 422
+    assert client.put(
+        "/api/v1/procurement-settings",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"minimum_supplier_count": 3},
+    ).json()["minimum_supplier_count"] == 3
+    assert client.put(
+        "/api/v1/procurement-settings",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"minimum_supplier_count": 2},
+    ).status_code == 200
 
     quotes = [
         upload(request_id, "Nova Systems", "01_nova_systems.txt", requester_token).json(),
         upload(request_id, "BluePeak Technologies", "02_bluepeak_technologies.txt", requester_token).json(),
     ]
+    assert client.get(
+        f"/api/v1/purchase-requests/{request_id}/quotes/{quotes[0]['id']}/document",
+        headers={"Authorization": f"Bearer {second_requester_token}"},
+    ).status_code == 404
+    assert client.get(
+        f"/api/v1/purchase-requests/{request_id}/audit",
+        headers={"Authorization": f"Bearer {second_requester_token}"},
+    ).status_code == 404
     assert all(
-        review_quote(request_id, quote, reviewer_token).status_code == 200
+        review_quote(request_id, quote, requester_token).status_code == 200
         for quote in quotes
     )
     analysis = client.post(
@@ -675,6 +760,24 @@ def test_authentication_and_role_permissions_are_enforced():
         "/api/v1/auth/me",
         headers={"Authorization": f"Bearer {password_change.json()['access_token']}"},
     ).json()["email"] == requester_email
+    logout = client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {password_change.json()['access_token']}"},
+    )
+    assert logout.status_code == 200
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {password_change.json()['access_token']}"},
+    ).status_code == 401
+
+
+def test_creator_cannot_self_approve_even_with_admin_permissions():
+    request_id = setup_request()
+    response = client.post(
+        f"/api/v1/purchase-requests/{request_id}/approval",
+        json={"decision": "APPROVED"},
+    )
+    assert response.status_code == 403
 
 
 def test_supplier_directory_includes_profiles_without_performance_reviews():
@@ -741,7 +844,7 @@ def test_supplier_performance_is_recorded_once_and_summarized():
     for quote in quotes:
         assert review_quote(request_id, quote).status_code == 200
     assert client.post(f"/api/v1/purchase-requests/{request_id}/analyze").status_code == 200
-    assert client.post(f"/api/v1/purchase-requests/{request_id}/approval", json={"decision": "APPROVED"}).status_code == 200
+    assert approve_request(request_id, "APPROVED").status_code == 200
     po = client.post(f"/api/v1/purchase-requests/{request_id}/purchase-order").json()
 
     payload = {
@@ -775,7 +878,7 @@ def test_supplier_performance_is_recorded_once_and_summarized():
     for quote in second_quotes:
         assert review_quote(second_request, quote).status_code == 200
     assert client.post(f"/api/v1/purchase-requests/{second_request}/analyze").status_code == 200
-    assert client.post(f"/api/v1/purchase-requests/{second_request}/approval", json={"decision": "APPROVED"}).status_code == 200
+    assert approve_request(second_request, "APPROVED").status_code == 200
     second_po = client.post(f"/api/v1/purchase-requests/{second_request}/purchase-order").json()
     assert second_po["vendor_name"].casefold() == po["vendor_name"].casefold()
     second_payload = {**payload, "on_time": False, "specification_matched": True, "quality_rating": 2}
@@ -798,7 +901,7 @@ def test_supplier_performance_requires_fulfillment_and_valid_rating():
     for quote in quotes:
         assert review_quote(request_id, quote).status_code == 200
     client.post(f"/api/v1/purchase-requests/{request_id}/analyze")
-    client.post(f"/api/v1/purchase-requests/{request_id}/approval", json={"decision": "APPROVED"})
+    approve_request(request_id, "APPROVED")
     po = client.post(f"/api/v1/purchase-requests/{request_id}/purchase-order").json()
 
     base_payload = {"order_fulfilled": True, "on_time": True, "specification_matched": True}

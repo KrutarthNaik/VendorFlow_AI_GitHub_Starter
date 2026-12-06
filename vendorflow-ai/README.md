@@ -24,7 +24,7 @@ VendorFlow AI helps a small business team move a purchase request through a cons
 - React + TypeScript procurement dashboard.
 - FastAPI REST API with interactive Swagger docs.
 - SQLAlchemy persistence. SQLite works out of the box; PostgreSQL is supported through `DATABASE_URL`.
-- Email/password authentication with admin-managed Requester, Reviewer and Approver roles.
+- Email/password authentication with admin-managed Admin, Requester and Approver roles.
 - Upload validation with local storage by default and optional private AWS S3 storage.
 - Text extraction for text-based PDFs, TXT and CSV.
 - Rule-based quotation field extraction with a `needs_review` flag for missing fields.
@@ -114,7 +114,9 @@ npm run dev
 
 Open http://localhost:5173.
 
-The first backend startup creates the initial administrator from the `AUTH_BOOTSTRAP_ADMIN_*` settings. Sign in with the email and generated password printed in the backend terminal. After the first successful startup, remove `AUTH_BOOTSTRAP_ADMIN_PASSWORD` from `backend/.env`; the provisioned account remains in the database. The admin can add user accounts from **User accounts**; assign each person only the role they need. Users can change their password from the key icon in the sidebar. Passwords must be at least 12 characters.
+The first backend startup creates the initial administrator from the `AUTH_BOOTSTRAP_ADMIN_*` settings. Sign in with the configured email and password. After the first successful startup, remove `AUTH_BOOTSTRAP_ADMIN_PASSWORD` from `backend/.env`; the provisioned account remains in the database. The admin can add user accounts from **User accounts**; assign each person only the role they need. Users can change their password from the key icon in the sidebar. Passwords must be at least 12 characters.
+
+The backend runs Alembic migrations during startup. The default bearer token lifetime is eight hours and can be changed with `AUTH_TOKEN_TTL_SECONDS` (60–86400 seconds).
 
 The frontend uses `http://localhost:8000/api/v1` by default. To change it, create `frontend/.env`:
 
@@ -227,10 +229,12 @@ All endpoints are prefixed with `/api/v1`.
 | GET | `/auth/status` | Check whether initial administrator setup is complete |
 | POST | `/auth/login` | Sign in and receive an expiring bearer token |
 | GET | `/auth/me` | Get the current account and role |
+| POST | `/auth/logout` | Revoke the current bearer token |
 | POST | `/auth/password` | Change the signed-in user's password |
 | GET | `/users` | List accounts (Admin only) |
-| POST | `/users` | Create a Requester, Reviewer or Approver account (Admin only) |
+| POST | `/users` | Create a Requester or Approver account (Admin only) |
 | PATCH | `/users/{id}/active` | Activate/deactivate an account (Admin only) |
+| GET/PUT | `/procurement-settings` | Read/update procurement policy settings (Admin only) |
 | GET | `/analytics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` | Request statuses, recommended spend by currency, quote savings and supplier performance |
 | POST | `/purchase-requests` | Create request (optionally include `delivery_state` and six-digit `delivery_pincode`) |
 | GET | `/purchase-requests` | List requests |
@@ -252,7 +256,7 @@ All endpoints are prefixed with `/api/v1`.
 
 Interactive examples are available at `/docs`.
 
-All business API routes except health, auth status and login require `Authorization: Bearer <access_token>`. Requesters can create requests, upload quotes, analyze and record fulfilled supplier outcomes. Reviewers can confirm quote values. Approvers can approve/reject recommendations and create draft POs. Admins can perform all actions and manage accounts. The backend enforces these roles; sending a different role or display name from the browser cannot grant permissions or alter audit identity.
+All business API routes except health, auth status and login require `Authorization: Bearer <access_token>`. Requesters can create and manage their own requests, quotations, analysis, supplier profiles and fulfilled supplier outcomes. Approvers can review recommendations and create draft POs, but cannot approve requests they created. Admins manage accounts and procurement settings and can perform procurement actions, except approving their own requests. Requester access to requests, audit records, documents, and performance history is scoped to resources they own. The backend enforces these roles; sending a different role or display name from the browser cannot grant permissions or alter audit identity.
 
 Sign-in throttling currently allows five failed attempts for the same email/IP pair and thirty failed attempts from one client IP in a 15-minute window. A successful sign-in clears that email/IP pair's failures. The limiter is process-local: it helps the default single-process local app, but production deployments with multiple workers or instances should enforce equivalent limits at a shared gateway/store (for example, a rate-limiting reverse proxy) before exposure.
 
@@ -264,7 +268,7 @@ Supplier profiles provide a stable identity across quotes and reviews. Create or
 
 The India-aware cost view shows supplier-stated base price, GST, delivery charges, and total payable, plus a destination state/PIN on each request. Text extraction is used when possible; optional quote-form overrides can enter supplier-provided GST or delivery amounts when extraction is missing. A component/total mismatch or missing tax detail is flagged for human review, never silently reconciled. The quote review form labels values as extracted, entered, estimated, missing, or corrected; reviewers can correct cost and comparison fields and must explicitly confirm that they checked the original document. The reviewer and timestamp are written to the audit trail. Unconfirmed quotes are excluded from policy counts and comparison rankings. GSTIN validation checks format only, and the app does not verify registration, determine applicable tax treatment, or provide tax advice. This breakdown does not affect quote scoring.
 
-The review form links directly to the uploaded source file. The review endpoint requires `source_document_checked: true` and corrected/confirmed values for subtotal, tax, shipping, total, delivery days, warranty months, specification match, GST type, and optional GSTIN. Reviewer and approver identities come from the authenticated account, not request fields. Amounts and comparison fields are validated; GSTIN validation is format-only. Reviewing a quote invalidates any prior analysis, so run analysis again before approval.
+The review form links directly to the uploaded source file. The review endpoint requires `source_document_checked: true` and corrected/confirmed values for subtotal, tax, shipping, total, delivery days, warranty months, specification match, GST type, and optional GSTIN. Reviewer and approver identities come from the authenticated account, not request fields. Amounts and comparison fields are validated; GSTIN validation is format-only. Reviewing a quote invalidates any prior analysis, so run analysis again before approval. Admins can set the minimum number of distinct eligible suppliers required by policy (default 2).
 
 ## Scoring model
 
@@ -301,7 +305,7 @@ npm run build
 - PDF support is for text-based PDFs. Scanned PDFs need OCR.
 - Quotation extraction is rule-based and expects labelled key-value fields, as in the sample files. It is not a general invoice/document intelligence model.
 - The `specification_match` field is supplied in the sample quote text; a real system needs a reviewed specification-matching process.
-- Authentication uses scrypt password hashes and signed, eight-hour bearer tokens, plus local-process login throttling. MFA, SSO and shared/distributed rate limiting are not implemented. The API checks the active account and role on every protected request; the UI only hides actions and is not the security boundary. Requesters create/upload/analyze, Reviewers confirm quote fields, and Approvers record decisions and create draft POs. Admins can do all actions and manage user accounts. Initial admin setup is one-time. The browser stores bearer tokens in local storage; use HTTPS, protect `AUTH_SECRET`, and add production-grade XSS/session protections before handling real supplier documents.
+- Authentication uses scrypt password hashes and signed, expiring bearer tokens, plus local-process login throttling. MFA, SSO and shared/distributed rate limiting are not implemented. The API checks the active account and role on every protected request; the UI only hides actions and is not the security boundary. Requesters manage their own requests and quotations; Approvers record decisions and create draft POs; Admins manage users and policy settings. Initial admin setup is one-time. The browser stores bearer tokens in local storage; use HTTPS, protect `AUTH_SECRET`, and add production-grade XSS/session protections before handling real supplier documents.
 - Documents use local disk storage by default. Optional S3 storage can be enabled with `DOCUMENT_STORAGE_BACKEND=s3`, `AWS_S3_BUCKET`, and `AWS_REGION`; the backend uses the standard AWS credential chain (IAM roles or a local AWS profile) and never requires credentials in application settings. Set the bucket's Block Public Access, enforce HTTPS, grant the app only the required bucket/object permissions, and configure lifecycle, retention, backup, and malware-scanning policies. S3 objects are private and use server-side encryption (`AES256` by default; `aws:kms` can be configured with a KMS key). Document downloads remain authenticated and stream through the API. Existing local-file records continue to resolve from the configured upload directory; no migration is performed.
 - Currency conversion, purchase taxes and legal procurement rules are not inferred automatically.
 - Agent orchestration is a transparent Python workflow in this starter, not an autonomous LLM agent loop. Add an LLM adapter only after the deterministic flow and evidence review are tested.
