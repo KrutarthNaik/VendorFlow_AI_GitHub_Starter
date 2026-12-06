@@ -1,0 +1,106 @@
+{
+  "planHash": "42634e625316e49e3eca5d24130bca8679cdcb30e5aa0d5886c242c0acfc4821",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-06T14:19:29.3333493Z",
+  "retryCount": 3,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "frontend-build",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\n\u003E vendorflow-ai-web@0.1.0 build\r\n\u003E tsc -b \u0026\u0026 vite build\r\n\r\n\u001B[36mvite v6.4.5 \u001B[32mbuilding for production...\u001B[36m\u001B[39m\r\ntransforming...\r\n\u001B[32m\u2713\u001B[39m 1579 modules transformed.\r\nrendering chunks...\r\ncomputing gzip size...\r\n\u001B[2mdist/\u001B[22m\u001B[32mindex.html                 \u001B[39m\u001B[1m\u001B[2m  0.53 kB\u001B[22m\u001B[1m\u001B[22m\u001B[2m \u2502 gzip:  0.32 kB\u001B[22m\r\n\u001B[2mdist/\u001B[22m\u001B[35massets/index-Dx8fT4Zh.css  \u001B[39m\u001B[1m\u001B[2m 28.59 kB\u001B[22m\u001B[1m\u001B[22m\u001B[2m \u2502 gzip:  6.19 kB\u001B[22m\r\n\u001B[2mdist/\u001B[22m\u001B[36massets/index-C1hZfixu.js   \u001B[39m\u001B[1m\u001B[2m215.50 kB\u001B[22m\u001B[1m\u001B[22m\u001B[2m \u2502 gzip: 63.75 kB\u001B[22m\r\n\u001B[32m\u2713 built in 3.98s\u001B[39m\r\n",
+        "durationMs": 9218
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "============================= test session starts =============================\r\nplatform win32 -- Python 3.13.6, pytest-9.2.0, pluggy-1.7.0 -- C:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\backend\\.venv\\Scripts\\python.exe\r\ncachedir: .pytest_cache\r\nrootdir: C:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\backend\r\nconfigfile: pytest.ini\r\ntestpaths: tests\r\nplugins: anyio-4.16.0, langsmith-0.14.17\r\ncollecting ... collected 22 items\r\n\r\ntests/test_workflow.py::test_full_procurement_flow_requires_approval_before_po PASSED [  4%]\r\ntests/test_workflow.py::test_extraction_distinguishes_total_from_subtotal_and_detects_currencies PASSED [  9%]\r\ntests/test_workflow.py::test_purchase_request_rejects_unsupported_currency PASSED [ 13%]\r\ntests/test_workflow.py::test_unknown_currency_can_be_reviewed_and_corrected PASSED [ 18%]\r\ntests/test_workflow.py::test_quote_review_requires_confirmation_validates_and_audits_corrections PASSED [ 22%]\r\ntests/test_workflow.py::test_s3_document_storage_upload_and_authenticated_stream PASSED [ 27%]\r\ntests/test_workflow.py::test_analysis_requires_two_quotes PASSED         [ 31%]\r\ntests/test_workflow.py::test_analysis_and_approval_require_two_distinct_eligible_suppliers PASSED [ 36%]\r\ntests/test_workflow.py::test_required_delivery_date_excludes_late_suppliers PASSED [ 40%]\r\ntests/test_workflow.py::test_rejected_request_cannot_be_analyzed_or_modified PASSED [ 45%]\r\ntests/test_workflow.py::test_analytics_summarizes_reviewed_quotes_and_filters_request_dates PASSED [ 50%]\r\ntests/test_workflow.py::test_analytics_requires_authentication PASSED    [ 54%]\r\ntests/test_workflow.py::test_request_location_and_supplier_reported_gst_breakdown PASSED [ 59%]\r\ntests/test_workflow.py::test_missing_supplier_cost_components_are_flagged PASSED [ 63%]\r\ntests/test_workflow.py::test_health_endpoint PASSED                      [ 68%]\r\ntests/test_workflow.py::test_bootstrap_admin_comes_from_backend_settings PASSED [ 72%]\r\ntests/test_workflow.py::test_login_rate_limit_blocks_repeated_bad_passwords PASSED [ 77%]\r\ntests/test_workflow.py::test_authentication_and_role_permissions_are_enforced PASSED [ 81%]\r\ntests/test_workflow.py::test_supplier_directory_includes_profiles_without_performance_reviews PASSED [ 86%]\r\ntests/test_workflow.py::test_supplier_profile_links_quote_across_name_variants_and_rename PASSED [ 90%]\r\ntests/test_workflow.py::test_supplier_performance_is_recorded_once_and_summarized PASSED [ 95%]\r\ntests/test_workflow.py::test_supplier_performance_requires_fulfillment_and_valid_rating PASSED [100%]\r\n\r\n============================= 22 passed in 9.52s ==============================\r\n",
+        "durationMs": 12623,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      },
+      {
+        "name": "login-screen-visible",
+        "kind": "playwright-route",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "\r\nRunning 1 test using 1 worker\r\n\r\n[1/1] playwright-scripts\\login-screen-visible.spec.ts:5:1 \u203A login-screen-visible\r\n  1 passed (6.2s)\r\n",
+        "durationMs": 7026
+      }
+    ],
+    "executions": [
+      {
+        "source": "devServer",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "dev",
+          "--",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "5173"
+        ],
+        "cwd": "c:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "frontend-build",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.CMD",
+        "args": [
+          "run",
+          "build"
+        ],
+        "cwd": "c:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\frontend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\backend\\.venv\\Scripts\\python.exe",
+        "args": [
+          "-m",
+          "pytest",
+          "-v",
+          "--basetemp",
+          "C:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\backend\\.pytest-tmp-runtime"
+        ],
+        "cwd": "C:\\Users\\Krutarth\\Downloads\\VendorFlow_AI_GitHub_Starter\\vendorflow-ai\\backend",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32"
+      }
+    ]
+  }
+}

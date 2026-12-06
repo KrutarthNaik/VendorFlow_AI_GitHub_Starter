@@ -1,0 +1,14 @@
+VENDOR: BluePeak Technologies
+QUOTATION NUMBER: BP-2026-088
+CURRENCY: INR
+PRODUCT: Business Laptop - 16GB RAM, 512GB SSD
+QUANTITY: 20
+SUBTOTAL: 1050000
+TAX: 189000
+SHIPPING: 5000
+TOTAL: 1244000
+DELIVERY: 14 days
+WARRANTY: 24 months
+SPECIFICATION MATCH: 92%
+VALIDITY: 21 days
+NOTES: Lowest base price; delivery is slightly longer than the fastest offer.
