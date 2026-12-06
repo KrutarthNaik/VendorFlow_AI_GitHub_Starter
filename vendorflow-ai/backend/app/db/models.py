@@ -91,6 +91,7 @@ class Quote(Base):
     extraction_method: Mapped[str] = mapped_column(String(32), default="RULE_BASED")
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
     field_sources: Mapped[dict] = mapped_column(JSON, default=dict)
+    extracted_text: Mapped[str] = mapped_column(Text, default="")
     source_document_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     source_checked_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     source_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -109,6 +110,7 @@ class Recommendation(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")
     risks: Mapped[list] = mapped_column(JSON, default=list)
     policy_passed: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_stale: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     purchase_request: Mapped[PurchaseRequest] = relationship(back_populates="recommendation")
 

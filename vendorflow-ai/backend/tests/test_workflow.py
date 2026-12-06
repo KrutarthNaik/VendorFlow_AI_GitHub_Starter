@@ -911,3 +911,84 @@ def test_supplier_performance_requires_fulfillment_and_valid_rating():
     assert not_fulfilled.status_code == 422
     assert invalid_rating.status_code == 422
     assert missing_order.status_code == 404
+
+
+def test_purchase_request_update_filters_cancel_delete_and_audit():
+    request_id = setup_request()
+    payload = {
+        "title": "Updated laptop request", "description": "Updated requirements",
+        "category": "IT Equipment", "quantity": 22, "unit": "laptops",
+        "budget_amount": 1400000, "currency": "INR", "required_by": None,
+        "delivery_state": None, "delivery_pincode": None,
+    }
+    updated = client.patch(f"/api/v1/purchase-requests/{request_id}", json=payload)
+    assert updated.status_code == 200
+    assert updated.json()["title"] == payload["title"]
+    assert client.get("/api/v1/purchase-requests", params={"search": "Updated laptop", "category": "IT Equipment"}).json()[0]["id"] == request_id
+    assert all(item["id"] != request_id for item in client.get("/api/v1/purchase-requests", params={"status": "NEEDS_REVIEW"}).json())
+    events = client.get(f"/api/v1/purchase-requests/{request_id}/audit").json()
+    assert any(event["event_type"] == "REQUEST_UPDATED" and event["actor"] == "admin@example.test" for event in events)
+
+    cancelled = client.post(f"/api/v1/purchase-requests/{request_id}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "CANCELLED"
+    assert client.patch(f"/api/v1/purchase-requests/{request_id}", json=payload).status_code == 409
+    assert client.post(f"/api/v1/purchase-requests/{request_id}/archive").status_code == 409
+    assert any(event["event_type"] == "REQUEST_CANCELLED" for event in client.get(f"/api/v1/purchase-requests/{request_id}/audit").json())
+
+    unused_id = setup_request()
+    assert client.delete(f"/api/v1/purchase-requests/{unused_id}").status_code == 204
+    assert client.get(f"/api/v1/purchase-requests/{unused_id}").status_code == 404
+
+
+def test_quote_text_delete_and_recommendation_invalidation_history():
+    request_id = setup_request()
+    quote_response = upload(request_id, "Nova Systems", "01_nova_systems.txt")
+    assert quote_response.status_code == 200
+    quote = quote_response.json()
+    details = client.get(f"/api/v1/purchase-requests/{request_id}").json()
+    assert "Nova Systems" in details["quotes"][0]["extracted_text"]
+    zero_subtotal_review = review_quote(request_id, quote, subtotal=0)
+    assert zero_subtotal_review.status_code == 200
+    assert zero_subtotal_review.json()["needs_review"] is True
+    removed = client.delete(f"/api/v1/purchase-requests/{request_id}/quotes/{quote['id']}")
+    assert removed.status_code == 204
+    assert client.get(f"/api/v1/purchase-requests/{request_id}").json()["quotes"] == []
+    assert any(event["event_type"] == "QUOTE_DELETED" for event in client.get(f"/api/v1/purchase-requests/{request_id}/audit").json())
+    assert client.delete(f"/api/v1/purchase-requests/{request_id}").status_code == 409
+
+    first = upload(request_id, "Nova Systems", "01_nova_systems.txt").json()
+    second = upload(request_id, "BluePeak Technologies", "02_bluepeak_technologies.txt").json()
+    assert review_quote(request_id, first).json()["needs_review"] is False
+    assert review_quote(request_id, second).json()["needs_review"] is False
+    analysis = client.post(f"/api/v1/purchase-requests/{request_id}/analyze")
+    assert analysis.status_code == 200
+    updated = client.patch(f"/api/v1/purchase-requests/{request_id}", json={
+        "title": "Updated after analysis", "description": "requirements",
+        "category": "IT Equipment", "quantity": 20, "unit": "laptops",
+        "budget_amount": 1350000, "currency": "INR", "required_by": None,
+        "delivery_state": None, "delivery_pincode": None,
+    })
+    assert updated.status_code == 200
+    assert updated.json()["recommendation"]["is_stale"] is True
+    events = client.get(f"/api/v1/purchase-requests/{request_id}/audit").json()
+    invalidation = next(event for event in events if event["event_type"] == "RECOMMENDATION_INVALIDATED")
+    assert invalidation["details"]["recommendation"]["recommended_quote_id"] is not None
+    assert invalidation["actor"] == "admin@example.test"
+
+
+def test_historical_decisions_can_be_archived_without_deleting_approval_history():
+    request_id = setup_request()
+    quotes = [
+        upload(request_id, "Nova Systems", "01_nova_systems.txt").json(),
+        upload(request_id, "BluePeak Technologies", "02_bluepeak_technologies.txt").json(),
+    ]
+    assert all(review_quote(request_id, quote).status_code == 200 for quote in quotes)
+    analysis = client.post(f"/api/v1/purchase-requests/{request_id}/analyze")
+    assert analysis.status_code == 200
+    assert approve_request(request_id, "REJECTED", "Budget review").status_code == 200
+    archived = client.post(f"/api/v1/purchase-requests/{request_id}/archive")
+    assert archived.status_code == 200 and archived.json()["status"] == "ARCHIVED"
+    detail = client.get(f"/api/v1/purchase-requests/{request_id}").json()
+    assert detail["approvals"][0]["status"] == "REJECTED"
+    assert any(event["event_type"] == "REQUEST_ARCHIVED" for event in client.get(f"/api/v1/purchase-requests/{request_id}/audit").json())
+    assert client.post(f"/api/v1/purchase-requests/{request_id}/analyze").status_code == 409

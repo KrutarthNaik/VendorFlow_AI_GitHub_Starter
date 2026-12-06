@@ -37,6 +37,10 @@ class PurchaseRequestCreate(BaseModel):
         return value.strip() or None if value else None
 
 
+class PurchaseRequestUpdate(PurchaseRequestCreate):
+    pass
+
+
 class PurchaseRequestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

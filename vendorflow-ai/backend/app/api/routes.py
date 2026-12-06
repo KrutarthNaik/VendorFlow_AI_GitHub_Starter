@@ -14,6 +14,7 @@ from app.db.database import get_db
 from app.db import models
 from app.schemas.procurement import (
     PurchaseRequestCreate,
+    PurchaseRequestUpdate,
     ApprovalCreate,
     LoginRequest,
     PasswordChange,
@@ -51,7 +52,7 @@ workflow = ProcurementWorkflow()
 
 
 def request_dict(obj):
-    return {"id": obj.id, "request_number": obj.request_number, "title": obj.title, "description": obj.description, "category": obj.category, "quantity": obj.quantity, "unit": obj.unit, "budget_amount": obj.budget_amount, "currency": obj.currency, "required_by": obj.required_by, "delivery_state": obj.delivery_state, "delivery_pincode": obj.delivery_pincode, "status": obj.status, "created_by": obj.created_by, "created_at": obj.created_at.isoformat() if obj.created_at else None, "quotes_count": len(obj.quotes), "recommendation": recommendation_dict(obj.recommendation) if obj.recommendation else None, "purchase_order": po_dict(obj.purchase_order) if obj.purchase_order else None}
+    return {"id": obj.id, "request_number": obj.request_number, "title": obj.title, "description": obj.description, "category": obj.category, "quantity": obj.quantity, "unit": obj.unit, "budget_amount": obj.budget_amount, "currency": obj.currency, "required_by": obj.required_by, "delivery_state": obj.delivery_state, "delivery_pincode": obj.delivery_pincode, "status": obj.status, "created_by": obj.created_by, "created_at": obj.created_at.isoformat() if obj.created_at else None, "quotes_count": len(obj.quotes), "approvals_count": len(obj.approvals), "recommendation": recommendation_dict(obj.recommendation) if obj.recommendation else None, "purchase_order": po_dict(obj.purchase_order) if obj.purchase_order else None}
 
 
 def quote_dict(q):
@@ -59,11 +60,20 @@ def quote_dict(q):
     if q.total_amount_reported and q.subtotal_reported and q.tax_amount_reported and q.shipping_amount_reported:
         component_total = q.subtotal + q.tax_amount + q.shipping_amount
         components_match_total = abs(component_total - q.total_amount) < 0.01
-    return {"id": q.id, "purchase_request_id": q.purchase_request_id, "supplier_id": q.supplier_id, "vendor_name": q.vendor_name, "original_filename": q.original_filename, "currency": q.currency, "subtotal": q.subtotal, "subtotal_reported": q.subtotal_reported, "tax_amount": q.tax_amount, "tax_amount_reported": q.tax_amount_reported, "gst_type": q.gst_type, "supplier_gstin": q.supplier_gstin, "shipping_amount": q.shipping_amount, "shipping_amount_reported": q.shipping_amount_reported, "total_amount": q.total_amount, "total_amount_reported": q.total_amount_reported, "components_match_total": components_match_total, "delivery_days": q.delivery_days, "warranty_months": q.warranty_months, "specification_match": q.specification_match, "extraction_method": q.extraction_method, "needs_review": q.needs_review, "field_sources": q.field_sources or {}, "source_document_checked": q.source_document_checked, "source_checked_by": q.source_checked_by, "source_checked_at": q.source_checked_at.isoformat() if q.source_checked_at else None}
+    return {"id": q.id, "purchase_request_id": q.purchase_request_id, "supplier_id": q.supplier_id, "vendor_name": q.vendor_name, "original_filename": q.original_filename, "currency": q.currency, "subtotal": q.subtotal, "subtotal_reported": q.subtotal_reported, "tax_amount": q.tax_amount, "tax_amount_reported": q.tax_amount_reported, "gst_type": q.gst_type, "supplier_gstin": q.supplier_gstin, "shipping_amount": q.shipping_amount, "shipping_amount_reported": q.shipping_amount_reported, "total_amount": q.total_amount, "total_amount_reported": q.total_amount_reported, "components_match_total": components_match_total, "delivery_days": q.delivery_days, "warranty_months": q.warranty_months, "specification_match": q.specification_match, "extraction_method": q.extraction_method, "needs_review": q.needs_review, "field_sources": q.field_sources or {}, "extracted_text": q.extracted_text or "", "source_document_checked": q.source_document_checked, "source_checked_by": q.source_checked_by, "source_checked_at": q.source_checked_at.isoformat() if q.source_checked_at else None}
 
 
 def recommendation_dict(r):
-    return {"id": r.id, "recommended_quote_id": r.recommended_quote_id, "score_total": r.score_total, "score_breakdown": r.score_breakdown, "explanation": r.explanation, "risks": r.risks, "policy_passed": r.policy_passed, "created_at": r.created_at.isoformat() if r.created_at else None}
+    return {"id": r.id, "recommended_quote_id": r.recommended_quote_id, "score_total": r.score_total, "score_breakdown": r.score_breakdown, "explanation": r.explanation, "risks": r.risks, "policy_passed": r.policy_passed, "is_stale": r.is_stale, "created_at": r.created_at.isoformat() if r.created_at else None}
+
+
+def invalidate_recommendation(db: Session, request: models.PurchaseRequest, user: models.User, reason: str):
+    recommendation = request.recommendation
+    if recommendation is None or recommendation.is_stale:
+        return
+    snapshot = recommendation_dict(recommendation)
+    recommendation.is_stale = True
+    log_event(db, request.id, "RECOMMENDATION_INVALIDATED", "Recommendation invalidated by a procurement change.", actor=user.email, details={"reason": reason, "recommendation": snapshot})
 
 
 def po_dict(po):
@@ -341,14 +351,80 @@ def create_request(
 
 @router.get("/purchase-requests")
 def list_requests(
+    search: str = "",
+    status: str = "",
+    category: str = "",
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
     query = db.query(models.PurchaseRequest)
     if user.role == "REQUESTER":
         query = query.filter(models.PurchaseRequest.created_by == user.email)
+    if search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter((models.PurchaseRequest.title.ilike(term)) | (models.PurchaseRequest.request_number.ilike(term)) | (models.PurchaseRequest.description.ilike(term)))
+    if status.strip():
+        query = query.filter(models.PurchaseRequest.status == status.strip().upper())
+    if category.strip():
+        query = query.filter(models.PurchaseRequest.category.ilike(category.strip()))
     items = query.order_by(models.PurchaseRequest.created_at.desc()).all()
     return [request_dict(item) for item in items]
+
+
+@router.patch("/purchase-requests/{request_id}")
+def update_request(request_id: int, payload: PurchaseRequestUpdate, db: Session = Depends(get_db), user: models.User = Depends(require_roles("REQUESTER"))):
+    req = get_purchase_request_for_user(db, request_id, user)
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
+        raise HTTPException(409, "Purchase requests cannot be edited after approval or closure")
+    before = {key: getattr(req, key) for key in ("title", "description", "category", "quantity", "unit", "budget_amount", "currency", "required_by", "delivery_state", "delivery_pincode")}
+    values = payload.model_dump()
+    values["required_by"] = payload.required_by.isoformat() if payload.required_by else None
+    changed = [key for key, value in values.items() if before[key] != value]
+    for key, value in values.items():
+        setattr(req, key, value)
+    if changed:
+        invalidate_recommendation(db, req, user, "purchase_request_updated")
+        req.status = "COLLECTING_QUOTES"
+        log_event(db, request_id, "REQUEST_UPDATED", "Purchase request details updated.", actor=user.email, details={"changed_fields": changed})
+    db.commit()
+    db.refresh(req)
+    return request_dict(req)
+
+
+@router.post("/purchase-requests/{request_id}/cancel")
+def cancel_request(request_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_roles("REQUESTER"))):
+    req = get_purchase_request_for_user(db, request_id, user)
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
+        raise HTTPException(409, "This purchase request cannot be cancelled")
+    invalidate_recommendation(db, req, user, "purchase_request_cancelled")
+    req.status = "CANCELLED"
+    log_event(db, request_id, "REQUEST_CANCELLED", "Purchase request cancelled before approval.", actor=user.email)
+    db.commit()
+    return {"status": req.status}
+
+
+@router.post("/purchase-requests/{request_id}/archive")
+def archive_request(request_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_roles("REQUESTER"))):
+    req = get_purchase_request_for_user(db, request_id, user)
+    if req.status not in {"REJECTED", "CANCELLED", "PO_DRAFTED"} or not req.approvals:
+        raise HTTPException(409, "Only requests with a historical decision can be archived")
+    req.status = "ARCHIVED"
+    log_event(db, request_id, "REQUEST_ARCHIVED", "Purchase request archived with its decision history preserved.", actor=user.email)
+    db.commit()
+    return {"status": req.status}
+
+
+@router.delete("/purchase-requests/{request_id}", status_code=204)
+def delete_request(request_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_roles("REQUESTER"))):
+    req = get_purchase_request_for_user(db, request_id, user)
+    has_history = db.query(models.AuditEvent.id).filter_by(purchase_request_id=request_id).filter(models.AuditEvent.event_type != "REQUEST_CREATED").first() is not None
+    if req.quotes or req.approvals or req.purchase_order or has_history or req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
+        raise HTTPException(409, "Only unused purchase requests with no quotations or decisions can be deleted")
+    for event in db.query(models.AuditEvent).filter_by(purchase_request_id=request_id).all():
+        db.delete(event)
+    db.delete(req)
+    db.commit()
+    return None
 
 
 @router.get("/analytics")
@@ -545,7 +621,7 @@ async def upload_quote(
     db: Session = Depends(get_db),
 ):
     req = get_purchase_request_for_user(db, request_id, user)
-    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
         raise HTTPException(409, "Quotes cannot be changed after the request is closed or approved")
     if gst_type not in {"IGST", "CGST_SGST", "UNSPECIFIED"}:
         raise HTTPException(422, "GST type must be IGST, CGST_SGST or UNSPECIFIED")
@@ -624,8 +700,10 @@ async def upload_quote(
         specification_match=data.specification_match, extraction_method=data.method,
         needs_review=bool(quote_missing_fields) or data.subtotal <= 0 or quote_total <= 0,
         field_sources=field_sources,
+        extracted_text=extracted_text,
     )
     db.add(quote)
+    invalidate_recommendation(db, req, user, "quotation_uploaded")
     req.status = "COLLECTING_QUOTES"
     log_event(db, request_id, "QUOTE_UPLOADED", f"Quotation uploaded for {supplier.name}.", actor=user.email, details={"filename": safe_name, "supplier_id": supplier.id, "missing_fields": quote_missing_fields})
     try:
@@ -652,7 +730,7 @@ def review_quote(
     db: Session = Depends(get_db),
 ):
     req = get_purchase_request_for_user(db, request_id, user)
-    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
         raise HTTPException(409, "Quotes cannot be reviewed after the request is closed or approved")
     quote = db.query(models.Quote).filter_by(id=quote_id, purchase_request_id=request_id).first()
     if not quote:
@@ -697,14 +775,12 @@ def review_quote(
     quote.shipping_amount_reported = True
     quote.total_amount_reported = True
     quote.field_sources = field_sources
-    quote.needs_review = False
+    quote.needs_review = quote.subtotal <= 0 or quote.total_amount <= 0 or not payload.source_document_checked
     quote.source_document_checked = True
     quote.source_checked_by = user.email
     quote.source_checked_at = datetime.now(timezone.utc)
 
-    if req.recommendation:
-        db.delete(req.recommendation)
-        db.flush()
+    invalidate_recommendation(db, req, user, "quotation_reviewed")
     req.status = "COLLECTING_QUOTES"
     log_event(
         db,
@@ -717,6 +793,31 @@ def review_quote(
     db.commit()
     db.refresh(quote)
     return quote_dict(quote)
+
+
+@router.delete("/purchase-requests/{request_id}/quotes/{quote_id}", status_code=204)
+def delete_quote(request_id: int, quote_id: int, db: Session = Depends(get_db), user: models.User = Depends(require_roles("REQUESTER"))):
+    req = get_purchase_request_for_user(db, request_id, user)
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
+        raise HTTPException(409, "Quotes cannot be changed after the request is closed or approved")
+    quote = db.query(models.Quote).filter_by(id=quote_id, purchase_request_id=request_id).first()
+    if not quote:
+        raise HTTPException(404, "Quote not found for this purchase request")
+    if db.query(models.PurchaseOrder).filter_by(quote_id=quote.id).first():
+        raise HTTPException(409, "A quotation used by a purchase order cannot be deleted")
+    invalidate_recommendation(db, req, user, "quotation_deleted")
+    if req.recommendation and req.recommendation.recommended_quote_id == quote.id:
+        req.recommendation.recommended_quote_id = None
+    document_storage = get_document_storage(quote.storage_path)
+    try:
+        document_storage.delete(quote.storage_path)
+    except (DocumentStorageError, OSError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    log_event(db, request_id, "QUOTE_DELETED", f"Quotation from {quote.vendor_name} deleted.", actor=user.email, details={"quote_id": quote.id, "filename": quote.original_filename})
+    db.delete(quote)
+    req.status = "COLLECTING_QUOTES"
+    db.commit()
+    return None
 
 
 @router.get("/purchase-requests/{request_id}/quotes/{quote_id}/document")
@@ -766,25 +867,26 @@ def analyze_request(
     user: models.User = Depends(require_roles("REQUESTER")),
 ):
     req = get_purchase_request_for_user(db, request_id, user)
-    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED"}:
+    if req.status in {"APPROVED", "REJECTED", "PO_DRAFTED", "CANCELLED", "ARCHIVED"}:
         raise HTTPException(409, "This request is rejected or finalized and cannot be analyzed")
     if len(req.quotes) < 2:
         raise HTTPException(400, "Upload at least two supplier quotations before analysis")
     minimum_supplier_count = procurement_settings_dict(db)["minimum_supplier_count"]
     result = workflow.run(req, req.quotes, minimum_supplier_count=minimum_supplier_count)
     recommended = result["ranked_quotes"][0] if result["ranked_quotes"] else None
-    existing = db.query(models.Recommendation).filter_by(purchase_request_id=request_id).first()
-    if existing:
-        db.delete(existing)
-        db.flush()
-    rec = models.Recommendation(
-        purchase_request_id=request_id,
-        recommended_quote_id=recommended["quote_id"] if recommended else None,
-        score_total=recommended["score"] if recommended else 0,
-        score_breakdown=recommended["score_breakdown"] if recommended else {},
-        explanation=result["explanation"], risks=result["risks"], policy_passed=result["policy_passed"],
-    )
-    db.add(rec)
+    rec = req.recommendation
+    if rec and not rec.is_stale:
+        invalidate_recommendation(db, req, user, "analysis_rerun")
+    if rec is None:
+        rec = models.Recommendation(purchase_request_id=request_id)
+        db.add(rec)
+    rec.recommended_quote_id = recommended["quote_id"] if recommended else None
+    rec.score_total = recommended["score"] if recommended else 0
+    rec.score_breakdown = recommended["score_breakdown"] if recommended else {}
+    rec.explanation = result["explanation"]
+    rec.risks = result["risks"]
+    rec.policy_passed = result["policy_passed"]
+    rec.is_stale = False
     req.status = "PENDING_APPROVAL" if result["policy_passed"] and recommended else "NEEDS_REVIEW"
     log_event(db, request_id, "ANALYSIS_COMPLETED", "Procurement analysis completed.", actor=user.email, details={"policy_passed": result["policy_passed"], "ranked_quotes": result["ranked_quotes"]})
     db.commit()

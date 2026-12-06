@@ -21,6 +21,7 @@ def migrate_supplier_profiles() -> None:
                 "delivery_pincode": "VARCHAR(6)",
             },
             "quotes": {
+                "extracted_text": "TEXT NOT NULL DEFAULT ''",
                 "supplier_id": "INTEGER REFERENCES suppliers(id)",
                 "supplier_gstin": "VARCHAR(15)",
                 "gst_type": "VARCHAR(16) NOT NULL DEFAULT 'UNSPECIFIED'",
@@ -32,6 +33,9 @@ def migrate_supplier_profiles() -> None:
                 "source_document_checked": "BOOLEAN NOT NULL DEFAULT FALSE",
                 "source_checked_by": "VARCHAR(120)",
                 "source_checked_at": "TIMESTAMP",
+            },
+            "recommendations": {
+                "is_stale": "BOOLEAN NOT NULL DEFAULT FALSE",
             },
             "supplier_performance": {
                 "supplier_id": "INTEGER REFERENCES suppliers(id)",

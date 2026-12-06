@@ -25,6 +25,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     try { const body = await response.json(); message = body.detail || message } catch { /* keep fallback */ }
     throw new Error(message)
   }
+  if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
 
@@ -33,7 +34,7 @@ export type Quote = {
   subtotal: number; subtotal_reported: boolean; tax_amount: number; tax_amount_reported: boolean; gst_type: 'IGST'|'CGST_SGST'|'UNSPECIFIED';
   supplier_gstin: string|null; shipping_amount: number; shipping_amount_reported: boolean; total_amount_reported: boolean; components_match_total: boolean|null;
   delivery_days: number; warranty_months: number; specification_match: number; needs_review: boolean; field_sources: Record<string,string>;
-  source_document_checked: boolean; source_checked_by: string|null; source_checked_at: string|null;
+  source_document_checked: boolean; source_checked_by: string|null; source_checked_at: string|null; extracted_text:string;
 }
 export type QuoteReviewPayload = {
   source_document_checked: true; currency: 'INR'|'USD'|'EUR'; subtotal: number; tax_amount: number; shipping_amount: number; total_amount: number;
@@ -41,13 +42,13 @@ export type QuoteReviewPayload = {
 }
 export type Recommendation = {
   id: number; recommended_quote_id: number | null; score_total: number; score_breakdown: Record<string, number>;
-  explanation: string; risks: string[]; policy_passed: boolean;
+  explanation: string; risks: string[]; policy_passed: boolean; is_stale:boolean;
 }
 export type PurchaseRequest = {
   id: number; request_number: string; title: string; description: string; category: string; quantity: number;
   unit: string; budget_amount: number; currency: string; required_by: string | null; status: string;
   delivery_state: string|null; delivery_pincode: string|null;
-  quotes_count: number; recommendation: Recommendation | null; purchase_order: {id:number; supplier_id:number|null; po_number: string; vendor_name: string; total_amount: number; currency: string; status: string} | null;
+  quotes_count: number; approvals_count:number; recommendation: Recommendation | null; purchase_order: {id:number; supplier_id:number|null; po_number: string; vendor_name: string; total_amount: number; currency: string; status: string} | null;
 }
 export type AnalysisQuote = {quote_id:number;vendor_name:string;total_amount:number;currency:string;delivery_days:number;warranty_months:number;score:number;score_breakdown:Record<string,number>;eligible:boolean}
 export type Analysis = { request_id: number; status: string; policy_passed: boolean; policy_checks: {name: string; passed: boolean; detail: string}[]; recommendation: Recommendation; quotes: AnalysisQuote[] }
@@ -85,7 +86,11 @@ export const api = {
   procurementSettings: () => request<ProcurementSettings>('/procurement-settings'),
   updateProcurementSettings: (data:ProcurementSettings) =>
     request<ProcurementSettings>('/procurement-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),
-  listRequests: () => request<PurchaseRequest[]>('/purchase-requests'),
+  listRequests: (filters:{search?:string;status?:string;category?:string}={}) => {
+    const params=new URLSearchParams()
+    Object.entries(filters).forEach(([key,value])=>{if(value)params.set(key,value)})
+    return request<PurchaseRequest[]>(`/purchase-requests${params.size?`?${params.toString()}`:''}`)
+  },
   analytics: (startDate:string,endDate:string) => {
     const params = new URLSearchParams()
     if (startDate) params.set('start_date',startDate)
@@ -94,6 +99,10 @@ export const api = {
   },
   getRequest: (id:number) => request<PurchaseRequest & {quotes:Quote[]}> (`/purchase-requests/${id}`),
   createRequest: (data: Record<string, unknown>) => request<PurchaseRequest>('/purchase-requests', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}),
+  updateRequest: (id:number,data:Record<string,unknown>) => request<PurchaseRequest>(`/purchase-requests/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),
+  cancelRequest: (id:number) => request<{status:string}>(`/purchase-requests/${id}/cancel`,{method:'POST'}),
+  archiveRequest: (id:number) => request<{status:string}>(`/purchase-requests/${id}/archive`,{method:'POST'}),
+  deleteRequest: (id:number) => request<void>(`/purchase-requests/${id}`,{method:'DELETE'}),
   uploadQuote: (id:number, vendor:string, file:File, supplierId?:number, taxDetails?:{supplier_gstin:string;gst_type:string;tax_amount_override:string;shipping_amount_override:string}) => {
     const form = new FormData(); form.append('vendor_name', vendor); form.append('file', file)
     if (supplierId !== undefined) form.append('supplier_id', String(supplierId))
@@ -107,6 +116,7 @@ export const api = {
   },
   reviewQuote: (requestId:number, quoteId:number, data:QuoteReviewPayload) =>
     request<Quote>(`/purchase-requests/${requestId}/quotes/${quoteId}/review`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}),
+  deleteQuote: (requestId:number,quoteId:number) => request<void>(`/purchase-requests/${requestId}/quotes/${quoteId}`,{method:'DELETE'}),
   quoteDocumentUrl: (requestId:number, quoteId:number) => `${API_BASE}/purchase-requests/${requestId}/quotes/${quoteId}/document`,
   analyze: (id:number) => request<Analysis>(`/purchase-requests/${id}/analyze`, {method:'POST'}),
   approve: (id:number, decision:string, comment:string) => request<{status:string;request_status:string}>(`/purchase-requests/${id}/approval`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({decision,comment})}),
