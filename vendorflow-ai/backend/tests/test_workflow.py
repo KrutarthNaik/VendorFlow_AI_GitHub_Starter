@@ -1040,3 +1040,89 @@ def test_login_preflight_allows_localhost_and_ipv4_frontend_origins():
         assert response.headers["access-control-allow-origin"] == origin
         assert "POST" in response.headers["access-control-allow-methods"]
         assert "content-type" in response.headers["access-control-allow-headers"].lower()
+
+
+def test_vendor_directory_fields_search_history_deactivation_and_audit():
+    payload = {
+        "name": "  Alpine  Office Supply ", "email": "sales@alpine.example", "phone": "+1 555 0112",
+        "address": "42 Market Street", "tax_identifier": "gstin123", "category": "Office",
+    }
+    created = client.post("/api/v1/suppliers", json=payload)
+    assert created.status_code == 200
+    vendor = created.json()
+    assert vendor["name"] == "Alpine Office Supply"
+    assert vendor["tax_identifier"] == "GSTIN123"
+    assert vendor["is_active"] is True
+    assert client.post("/api/v1/suppliers", json={**payload, "name": "ALPINE OFFICE SUPPLY"}).status_code == 409
+    assert [v["id"] for v in client.get("/api/v1/suppliers", params={"search": "alpine", "category": "office"}).json()] == [vendor["id"]]
+
+    request_id = setup_request()
+    path = Path(__file__).parents[2] / "sample_data" / "quotations" / "01_nova_systems.txt"
+    with path.open("rb") as file:
+        quote_response = client.post(
+            f"/api/v1/purchase-requests/{request_id}/quotes",
+            data={"supplier_id": str(vendor["id"])},
+            files={"file": (path.name, file, "text/plain")},
+        )
+    assert quote_response.status_code == 200
+    assert quote_response.json()["vendor_id"] == vendor["id"]
+    assert quote_response.json()["supplier_id"] == vendor["id"]
+    history = client.get(f"/api/v1/suppliers/{vendor['id']}/history").json()
+    assert history["quotes"][0]["request_id"] == request_id
+    assert history["requests"][0]["id"] == request_id
+
+    changed = client.patch(f"/api/v1/suppliers/{vendor['id']}", json={**payload, "name": "Alpine Office Supply", "category": "Facilities"})
+    assert changed.status_code == 200
+    assert any(event["event_type"] == "VENDOR_UPDATED" for event in client.get(f"/api/v1/suppliers/{vendor['id']}/history").json()["audit_events"])
+    inactive = client.post(f"/api/v1/suppliers/{vendor['id']}/deactivate")
+    assert inactive.status_code == 200 and inactive.json()["is_active"] is False
+    with path.open("rb") as file:
+        rejected = client.post(
+            f"/api/v1/purchase-requests/{request_id}/quotes",
+            data={"supplier_id": str(vendor["id"])},
+            files={"file": (path.name, file, "text/plain")},
+        )
+    assert rejected.status_code == 409
+    assert any(event["event_type"] == "VENDOR_DEACTIVATED" for event in client.get(f"/api/v1/suppliers/{vendor['id']}/history").json()["audit_events"])
+
+
+def test_vendor_deactivation_and_edit_enforce_existing_roles():
+    request_id = setup_request()
+    vendor = client.post("/api/v1/suppliers", json={"name": "Role Restricted Vendor"}).json()
+    approver_token = create_account(f"vendor-approver-{uuid.uuid4().hex}@example.test", "APPROVER")
+    headers = {"Authorization": f"Bearer {approver_token}"}
+    assert client.patch(f"/api/v1/suppliers/{vendor['id']}", headers=headers, json={"name": vendor["name"]}).status_code == 403
+    assert client.post(f"/api/v1/suppliers/{vendor['id']}/deactivate", headers=headers).status_code == 403
+    assert client.get(f"/api/v1/suppliers/{vendor['id']}/history", headers=headers).status_code == 200
+
+
+def test_vendor_directory_migration_preserves_existing_supplier_names(tmp_path, monkeypatch):
+    database_path = tmp_path / "legacy-vendor.sqlite"
+    legacy_engine = create_engine(f"sqlite:///{database_path.as_posix()}")
+    with legacy_engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE suppliers (id INTEGER PRIMARY KEY, name VARCHAR(160) NOT NULL, "
+            "normalized_name VARCHAR(160) NOT NULL UNIQUE, contact_name VARCHAR(120) NOT NULL DEFAULT '', "
+            "email VARCHAR(254) NOT NULL DEFAULT '', phone VARCHAR(40) NOT NULL DEFAULT '', "
+            "notes TEXT NOT NULL DEFAULT '', created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
+        ))
+        connection.execute(text(
+            "INSERT INTO suppliers (id,name,normalized_name,created_at,updated_at) "
+            "VALUES (1,'Legacy & Sons','legacy & sons','2026-01-01','2026-01-01')"
+        ))
+        connection.execute(text("CREATE TABLE quotes (id INTEGER PRIMARY KEY, supplier_id INTEGER, vendor_name VARCHAR(160) NOT NULL)"))
+        connection.execute(text("INSERT INTO quotes (id,supplier_id,vendor_name) VALUES (5,1,'Legacy & Sons Trading')"))
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{database_path.as_posix()}")
+    command.upgrade(Config(str(Path(__file__).parents[1] / "alembic.ini")), "head")
+    with legacy_engine.connect() as connection:
+        supplier = connection.execute(text("SELECT id,name,normalized_name,category,is_active,tax_identifier FROM suppliers WHERE id=1")).one()
+        assert supplier.id == 1
+        assert supplier.name == "Legacy & Sons"
+        assert supplier.normalized_name == "legacy & sons"
+        assert supplier.category == "General"
+        assert bool(supplier.is_active)
+        assert supplier.tax_identifier == ""
+        quote = connection.execute(text("SELECT vendor_id,vendor_name FROM quotes WHERE id=5")).one()
+        assert quote.vendor_id == 1
+        assert quote.vendor_name == "Legacy & Sons Trading"
+        assert inspect(legacy_engine).has_table("supplier_audit_events")

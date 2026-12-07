@@ -1,4 +1,4 @@
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, or_, text
 from sqlalchemy.orm import Session
 
 from app.db import models
@@ -23,6 +23,7 @@ def migrate_supplier_profiles() -> None:
             "quotes": {
                 "extracted_text": "TEXT NOT NULL DEFAULT ''",
                 "supplier_id": "INTEGER REFERENCES suppliers(id)",
+                "vendor_id": "INTEGER REFERENCES suppliers(id)",
                 "supplier_gstin": "VARCHAR(15)",
                 "gst_type": "VARCHAR(16) NOT NULL DEFAULT 'UNSPECIFIED'",
                 "subtotal_reported": "BOOLEAN NOT NULL DEFAULT FALSE",
@@ -40,8 +41,16 @@ def migrate_supplier_profiles() -> None:
             "supplier_performance": {
                 "supplier_id": "INTEGER REFERENCES suppliers(id)",
             },
+            "suppliers": {
+                "address": "TEXT NOT NULL DEFAULT ''",
+                "tax_identifier": "VARCHAR(32) NOT NULL DEFAULT ''",
+                "category": "VARCHAR(80) NOT NULL DEFAULT 'General'",
+                "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
+            },
         }
         for table_name, columns_to_add in additions.items():
+            if not inspector.has_table(table_name):
+                continue
             existing_columns = {column["name"] for column in inspector.get_columns(table_name)}
             for column_name, declaration in columns_to_add.items():
                 if column_name not in existing_columns:
@@ -69,11 +78,12 @@ def migrate_supplier_profiles() -> None:
             return profile
 
         changed = False
-        for quote in session.query(models.Quote).filter(models.Quote.supplier_id.is_(None)).all():
-            profile = find_or_create(quote.vendor_name)
+        for quote in session.query(models.Quote).filter(or_(models.Quote.supplier_id.is_(None), models.Quote.vendor_id.is_(None))).all():
+            supplier_id = quote.supplier_id or quote.vendor_id
+            profile = session.query(models.Supplier).filter_by(id=supplier_id).first() if supplier_id else find_or_create(quote.vendor_name)
             if profile:
                 quote.supplier_id = profile.id
-                quote.vendor_name = profile.name
+                quote.vendor_id = profile.id
                 changed = True
         for record in session.query(models.SupplierPerformance).filter(models.SupplierPerformance.supplier_id.is_(None)).all():
             profile = find_or_create(record.vendor_name)

@@ -194,6 +194,9 @@ class SupplierProfileCreate(BaseModel):
     contact_name: str = Field(default="", max_length=120)
     email: str = Field(default="", max_length=254)
     phone: str = Field(default="", max_length=40)
+    address: str = Field(default="", max_length=1000)
+    tax_identifier: str = Field(default="", max_length=32)
+    category: str = Field(default="General", min_length=1, max_length=80)
     notes: str = Field(default="", max_length=2000)
 
     @field_validator("name")
@@ -212,12 +215,22 @@ class SupplierProfileCreate(BaseModel):
             raise ValueError("Enter a valid email address")
         return value
 
+    @field_validator("category")
+    @classmethod
+    def valid_category(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Category must not be empty")
+        return value.strip()
+
 
 class SupplierProfileUpdate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     contact_name: str = Field(default="", max_length=120)
     email: str = Field(default="", max_length=254)
     phone: str = Field(default="", max_length=40)
+    address: str = Field(default="", max_length=1000)
+    tax_identifier: str = Field(default="", max_length=32)
+    category: str = Field(default="General", min_length=1, max_length=80)
     notes: str = Field(default="", max_length=2000)
 
     @field_validator("email")
@@ -233,4 +246,11 @@ class SupplierProfileUpdate(BaseModel):
     def non_whitespace_name(cls, value: str) -> str:
         if len(value.strip()) < 2:
             raise ValueError("Supplier name must contain at least two non-space characters")
+        return value.strip()
+
+    @field_validator("category")
+    @classmethod
+    def valid_category(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Category must not be empty")
         return value.strip()

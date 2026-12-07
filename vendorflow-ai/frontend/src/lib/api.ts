@@ -39,7 +39,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export type Quote = {
-  id: number; supplier_id?: number|null; vendor_name: string; original_filename: string; currency: string; total_amount: number;
+  id: number; vendor_id?:number|null; supplier_id?: number|null; vendor_name: string; original_filename: string; currency: string; total_amount: number;
   subtotal: number; subtotal_reported: boolean; tax_amount: number; tax_amount_reported: boolean; gst_type: 'IGST'|'CGST_SGST'|'UNSPECIFIED';
   supplier_gstin: string|null; shipping_amount: number; shipping_amount_reported: boolean; total_amount_reported: boolean; components_match_total: boolean|null;
   delivery_days: number; warranty_months: number; specification_match: number; needs_review: boolean; field_sources: Record<string,string>;
@@ -62,10 +62,11 @@ export type PurchaseRequest = {
 export type AnalysisQuote = {quote_id:number;vendor_name:string;total_amount:number;currency:string;delivery_days:number;warranty_months:number;score:number;score_breakdown:Record<string,number>;eligible:boolean}
 export type Analysis = { request_id: number; status: string; policy_passed: boolean; policy_checks: {name: string; passed: boolean; detail: string}[]; recommendation: Recommendation; quotes: AnalysisQuote[] }
 export type Audit = {id:number; actor:string; event_type:string; message:string; details:Record<string, unknown>; created_at:string}
-export type SupplierProfile = {id:number; name:string; vendor_name:string; contact_name:string; email:string; phone:string; notes:string; created_at:string|null; updated_at:string|null}
+export type SupplierProfile = {id:number; name:string; vendor_name:string; contact_name:string; email:string; phone:string; address:string; tax_identifier:string; category:string; is_active:boolean; notes:string; created_at:string|null; updated_at:string|null}
 export type SupplierPerformance = {id:number; purchase_order_id:number; supplier_id:number|null; vendor_name:string; on_time:boolean; specification_matched:boolean; quality_rating:number|null; notes:string; created_at:string}
 export type SupplierSummary = SupplierProfile & {order_count:number; on_time_rate:number; specification_match_rate:number; average_quality_rating:number|null; quote_count:number}
 export type SupplierPerformanceSummary = SupplierSummary & {reviews:SupplierPerformance[]}
+export type SupplierHistory = {quotes:{id:number;vendor_name:string;request_id:number;request_number:string;filename:string;total_amount:number;currency:string;created_at:string|null}[];requests:{id:number;request_number:string;title:string;status:string}[];purchase_orders:{id:number;po_number:string;request_id:number;total_amount:number;currency:string;status:string;created_at:string|null}[];audit_events:{id:number;actor:string;event_type:string;details:Record<string,unknown>;created_at:string|null}[]}
 export type Analytics = {
   period:{start_date:string|null;end_date:string|null};
   requests:{total:number;by_status:{status:string;count:number}[]};
@@ -131,11 +132,13 @@ export const api = {
   approve: (id:number, decision:string, comment:string) => request<{status:string;request_status:string}>(`/purchase-requests/${id}/approval`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({decision,comment})}),
   createPO: (id:number) => request<{id:number;supplier_id:number|null;po_number:string;vendor_name:string;total_amount:number;currency:string;status:string}>(`/purchase-requests/${id}/purchase-order`, {method:'POST'}),
   audit: (id:number) => request<Audit[]>(`/purchase-requests/${id}/audit`),
-  listSuppliers: () => request<SupplierSummary[]>('/suppliers'),
+  listSuppliers: (filters:{search?:string;category?:string}={}) => {const params=new URLSearchParams();Object.entries(filters).forEach(([key,value])=>{if(value)params.set(key,value)});return request<SupplierSummary[]>(`/suppliers${params.size?`?${params}`:''}`)},
   getSupplier: (id:number) => request<SupplierProfile>(`/suppliers/${id}`),
-  createSupplier: (data:Omit<SupplierProfile, 'id'|'vendor_name'|'created_at'|'updated_at'>) =>
+  supplierHistory: (id:number) => request<SupplierProfile & SupplierHistory>(`/suppliers/${id}/history`),
+  deactivateSupplier: (id:number) => request<SupplierProfile>(`/suppliers/${id}/deactivate`,{method:'POST'}),
+  createSupplier: (data:Omit<SupplierProfile, 'id'|'vendor_name'|'is_active'|'created_at'|'updated_at'>) =>
     request<SupplierProfile>('/suppliers', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}),
-  updateSupplier: (id:number, data:Omit<SupplierProfile, 'id'|'vendor_name'|'created_at'|'updated_at'>) =>
+  updateSupplier: (id:number, data:Omit<SupplierProfile, 'id'|'vendor_name'|'is_active'|'created_at'|'updated_at'>) =>
     request<SupplierProfile>(`/suppliers/${id}`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}),
   supplierPerformance: (supplierId:number|string) => typeof supplierId === 'number'
     ? request<SupplierPerformanceSummary>(`/suppliers/${supplierId}/performance`)

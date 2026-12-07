@@ -40,10 +40,14 @@ class Supplier(Base):
     contact_name: Mapped[str] = mapped_column(String(120), default="")
     email: Mapped[str] = mapped_column(String(254), default="")
     phone: Mapped[str] = mapped_column(String(40), default="")
+    address: Mapped[str] = mapped_column(Text, default="")
+    tax_identifier: Mapped[str] = mapped_column(String(32), default="")
+    category: Mapped[str] = mapped_column(String(80), default="General")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-    quotes: Mapped[list["Quote"]] = relationship(back_populates="supplier")
+    quotes: Mapped[list["Quote"]] = relationship(back_populates="supplier", foreign_keys="Quote.supplier_id")
     performance_records: Mapped[list["SupplierPerformance"]] = relationship(back_populates="supplier")
 
 
@@ -71,6 +75,7 @@ class Quote(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     purchase_request_id: Mapped[int] = mapped_column(ForeignKey("purchase_requests.id"))
     supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True, index=True)
+    vendor_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True, index=True)
     vendor_name: Mapped[str] = mapped_column(String(160))
     original_filename: Mapped[str] = mapped_column(String(255))
     storage_path: Mapped[str] = mapped_column(String(500))
@@ -97,7 +102,7 @@ class Quote(Base):
     source_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     purchase_request: Mapped[PurchaseRequest] = relationship(back_populates="quotes")
-    supplier: Mapped[Supplier | None] = relationship(back_populates="quotes")
+    supplier: Mapped[Supplier | None] = relationship(back_populates="quotes", foreign_keys=[supplier_id])
 
 
 class Recommendation(Base):
@@ -155,6 +160,16 @@ class SupplierPerformance(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     purchase_order: Mapped[PurchaseOrder] = relationship()
     supplier: Mapped[Supplier | None] = relationship(back_populates="performance_records")
+
+
+class SupplierAuditEvent(Base):
+    __tablename__ = "supplier_audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(120))
+    event_type: Mapped[str] = mapped_column(String(80))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AuditEvent(Base):

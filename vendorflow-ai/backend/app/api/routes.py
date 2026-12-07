@@ -60,7 +60,7 @@ def quote_dict(q):
     if q.total_amount_reported and q.subtotal_reported and q.tax_amount_reported and q.shipping_amount_reported:
         component_total = q.subtotal + q.tax_amount + q.shipping_amount
         components_match_total = abs(component_total - q.total_amount) < 0.01
-    return {"id": q.id, "purchase_request_id": q.purchase_request_id, "supplier_id": q.supplier_id, "vendor_name": q.vendor_name, "original_filename": q.original_filename, "currency": q.currency, "subtotal": q.subtotal, "subtotal_reported": q.subtotal_reported, "tax_amount": q.tax_amount, "tax_amount_reported": q.tax_amount_reported, "gst_type": q.gst_type, "supplier_gstin": q.supplier_gstin, "shipping_amount": q.shipping_amount, "shipping_amount_reported": q.shipping_amount_reported, "total_amount": q.total_amount, "total_amount_reported": q.total_amount_reported, "components_match_total": components_match_total, "delivery_days": q.delivery_days, "warranty_months": q.warranty_months, "specification_match": q.specification_match, "extraction_method": q.extraction_method, "needs_review": q.needs_review, "field_sources": q.field_sources or {}, "extracted_text": q.extracted_text or "", "source_document_checked": q.source_document_checked, "source_checked_by": q.source_checked_by, "source_checked_at": q.source_checked_at.isoformat() if q.source_checked_at else None}
+    return {"id": q.id, "purchase_request_id": q.purchase_request_id, "vendor_id": q.vendor_id or q.supplier_id, "supplier_id": q.supplier_id or q.vendor_id, "vendor_name": q.vendor_name, "original_filename": q.original_filename, "currency": q.currency, "subtotal": q.subtotal, "subtotal_reported": q.subtotal_reported, "tax_amount": q.tax_amount, "tax_amount_reported": q.tax_amount_reported, "gst_type": q.gst_type, "supplier_gstin": q.supplier_gstin, "shipping_amount": q.shipping_amount, "shipping_amount_reported": q.shipping_amount_reported, "total_amount": q.total_amount, "total_amount_reported": q.total_amount_reported, "components_match_total": components_match_total, "delivery_days": q.delivery_days, "warranty_months": q.warranty_months, "specification_match": q.specification_match, "extraction_method": q.extraction_method, "needs_review": q.needs_review, "field_sources": q.field_sources or {}, "extracted_text": q.extracted_text or "", "source_document_checked": q.source_document_checked, "source_checked_by": q.source_checked_by, "source_checked_at": q.source_checked_at.isoformat() if q.source_checked_at else None}
 
 
 def recommendation_dict(r):
@@ -92,11 +92,19 @@ def supplier_dict(supplier):
         "contact_name": supplier.contact_name,
         "email": supplier.email,
         "phone": supplier.phone,
+        "address": supplier.address,
+        "tax_identifier": supplier.tax_identifier,
+        "category": supplier.category,
+        "is_active": supplier.is_active,
         "notes": supplier.notes,
         "quote_count": len(supplier.quotes),
         "created_at": supplier.created_at.isoformat() if supplier.created_at else None,
         "updated_at": supplier.updated_at.isoformat() if supplier.updated_at else None,
     }
+
+
+def log_supplier_event(db: Session, supplier: models.Supplier, user: models.User, event_type: str, details: dict | None = None):
+    db.add(models.SupplierAuditEvent(supplier_id=supplier.id, actor=user.email, event_type=event_type, details=details or {}))
 
 
 def get_or_create_supplier(db: Session, name: str):
@@ -635,6 +643,8 @@ async def upload_quote(
     supplier = db.query(models.Supplier).filter_by(id=supplier_id).first() if supplier_id is not None else None
     if supplier_id is not None and supplier is None:
         raise HTTPException(404, "Supplier profile not found")
+    if supplier is not None and not supplier.is_active:
+        raise HTTPException(409, "Inactive vendors cannot receive new quotations")
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in {".pdf", ".txt", ".csv"}:
         raise HTTPException(400, "Only PDF, TXT or CSV quotation files are supported")
@@ -691,7 +701,7 @@ async def upload_quote(
     except DocumentStorageError as exc:
         raise HTTPException(503, str(exc)) from exc
     quote = models.Quote(
-        purchase_request_id=request_id, supplier_id=supplier.id, vendor_name=supplier.name, original_filename=safe_name,
+        purchase_request_id=request_id, supplier_id=supplier.id, vendor_id=supplier.id, vendor_name=supplier.name, original_filename=safe_name,
         storage_path=str(storage_path), currency=data.currency, subtotal=data.subtotal,
         subtotal_reported=subtotal_reported, tax_amount=quote_tax,
         tax_amount_reported=tax_reported,
@@ -1037,10 +1047,18 @@ def get_supplier_performance(
 
 @router.get("/suppliers")
 def list_suppliers(
+    search: str = "",
+    category: str = "",
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    suppliers = db.query(models.Supplier).order_by(models.Supplier.name.asc()).all()
+    query = db.query(models.Supplier)
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(models.Supplier.name.ilike(pattern) | models.Supplier.email.ilike(pattern) | models.Supplier.category.ilike(pattern))
+    if category.strip():
+        query = query.filter(func.lower(models.Supplier.category) == category.strip().casefold())
+    suppliers = query.order_by(models.Supplier.name.asc()).all()
     records = supplier_performance_records(db, user)
     records_by_supplier = {}
     for record in records:
@@ -1058,7 +1076,7 @@ def list_suppliers(
 def create_supplier(
     payload: SupplierProfileCreate,
     db: Session = Depends(get_db),
-    _: models.User = Depends(require_roles("REQUESTER")),
+    user: models.User = Depends(require_roles("REQUESTER")),
 ):
     name = " ".join(payload.name.split())
     normalized_name = normalize_supplier_name(name)
@@ -1070,9 +1088,14 @@ def create_supplier(
         contact_name=payload.contact_name.strip(),
         email=payload.email.strip(),
         phone=payload.phone.strip(),
+        address=payload.address.strip(),
+        tax_identifier=payload.tax_identifier.strip().upper(),
+        category=payload.category.strip(),
         notes=payload.notes.strip(),
     )
     db.add(supplier)
+    db.flush()
+    log_supplier_event(db, supplier, user, "VENDOR_CREATED", {"name": name})
     db.commit()
     db.refresh(supplier)
     return supplier_dict(supplier)
@@ -1095,7 +1118,7 @@ def update_supplier(
     supplier_id: int,
     payload: SupplierProfileUpdate,
     db: Session = Depends(get_db),
-    _: models.User = Depends(require_roles("REQUESTER")),
+    user: models.User = Depends(require_roles("REQUESTER")),
 ):
     supplier = db.query(models.Supplier).filter_by(id=supplier_id).first()
     if not supplier:
@@ -1113,6 +1136,9 @@ def update_supplier(
     supplier.contact_name = payload.contact_name.strip()
     supplier.email = payload.email.strip()
     supplier.phone = payload.phone.strip()
+    supplier.address = payload.address.strip()
+    supplier.tax_identifier = payload.tax_identifier.strip().upper()
+    supplier.category = payload.category.strip()
     supplier.notes = payload.notes.strip()
     db.query(models.Quote).filter_by(supplier_id=supplier.id).update(
         {models.Quote.vendor_name: name}, synchronize_session=False
@@ -1125,9 +1151,53 @@ def update_supplier(
             db.query(models.Quote.id).filter_by(supplier_id=supplier.id)
         )
     ).update({models.PurchaseOrder.vendor_name: name}, synchronize_session=False)
+    log_supplier_event(db, supplier, user, "VENDOR_UPDATED", {"name": name})
     db.commit()
     db.refresh(supplier)
     return supplier_dict(supplier)
+
+
+@router.post("/suppliers/{supplier_id}/deactivate")
+def deactivate_supplier(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(require_roles("REQUESTER")),
+):
+    supplier = db.query(models.Supplier).filter_by(id=supplier_id).first()
+    if supplier is None:
+        raise HTTPException(404, "Supplier profile not found")
+    if supplier.is_active:
+        supplier.is_active = False
+        log_supplier_event(db, supplier, user, "VENDOR_DEACTIVATED", {"name": supplier.name})
+        db.commit()
+        db.refresh(supplier)
+    return supplier_dict(supplier)
+
+
+@router.get("/suppliers/{supplier_id}/history")
+def get_supplier_history(
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    supplier = db.query(models.Supplier).filter_by(id=supplier_id).first()
+    if supplier is None:
+        raise HTTPException(404, "Supplier profile not found")
+    quote_query = db.query(models.Quote).filter(models.Quote.vendor_id == supplier_id)
+    if user.role == "REQUESTER":
+        quote_query = quote_query.join(models.PurchaseRequest).filter(models.PurchaseRequest.created_by == user.email)
+    quotes = quote_query.order_by(models.Quote.created_at.desc()).all()
+    request_ids = sorted({quote.purchase_request_id for quote in quotes})
+    requests = db.query(models.PurchaseRequest).filter(models.PurchaseRequest.id.in_(request_ids)).all() if request_ids else []
+    purchase_orders = db.query(models.PurchaseOrder).filter(models.PurchaseOrder.quote_id.in_([quote.id for quote in quotes])).all() if quotes else []
+    audit_events = db.query(models.SupplierAuditEvent).filter_by(supplier_id=supplier_id).order_by(models.SupplierAuditEvent.created_at.desc()).all()
+    return {
+        **supplier_dict(supplier),
+        "quotes": [{"id": q.id, "vendor_name": q.vendor_name, "request_id": q.purchase_request_id, "request_number": q.purchase_request.request_number, "filename": q.original_filename, "total_amount": q.total_amount, "currency": q.currency, "created_at": q.created_at.isoformat() if q.created_at else None} for q in quotes],
+        "requests": [{"id": r.id, "request_number": r.request_number, "title": r.title, "status": r.status} for r in requests],
+        "purchase_orders": [{"id": po.id, "po_number": po.po_number, "request_id": po.purchase_request_id, "total_amount": po.total_amount, "currency": po.currency, "status": po.status, "created_at": po.created_at.isoformat() if po.created_at else None} for po in purchase_orders],
+        "audit_events": [{"id": event.id, "actor": event.actor, "event_type": event.event_type, "details": event.details, "created_at": event.created_at.isoformat() if event.created_at else None} for event in audit_events],
+    }
 
 
 @router.get("/suppliers/{supplier_id}/performance")
