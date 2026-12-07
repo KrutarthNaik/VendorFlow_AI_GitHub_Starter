@@ -114,6 +114,7 @@ class Recommendation(Base):
     score_breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
     explanation: Mapped[str] = mapped_column(Text, default="")
     risks: Mapped[list] = mapped_column(JSON, default=list)
+    risk_findings: Mapped[list] = mapped_column(JSON, default=list)
     policy_passed: Mapped[bool] = mapped_column(Boolean, default=False)
     is_stale: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

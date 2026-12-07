@@ -64,7 +64,7 @@ def quote_dict(q):
 
 
 def recommendation_dict(r):
-    return {"id": r.id, "recommended_quote_id": r.recommended_quote_id, "score_total": r.score_total, "score_breakdown": r.score_breakdown, "explanation": r.explanation, "risks": r.risks, "policy_passed": r.policy_passed, "is_stale": r.is_stale, "created_at": r.created_at.isoformat() if r.created_at else None}
+    return {"id": r.id, "recommended_quote_id": r.recommended_quote_id, "score_total": r.score_total, "score_breakdown": r.score_breakdown, "explanation": r.explanation, "risks": r.risks, "risk_findings": r.risk_findings or [], "policy_passed": r.policy_passed, "is_stale": r.is_stale, "created_at": r.created_at.isoformat() if r.created_at else None}
 
 
 def invalidate_recommendation(db: Session, request: models.PurchaseRequest, user: models.User, reason: str):
@@ -897,13 +897,14 @@ def analyze_request(
     rec.score_breakdown = recommended["score_breakdown"] if recommended else {}
     rec.explanation = result["explanation"]
     rec.risks = result["risks"]
+    rec.risk_findings = result["risk_findings"]
     rec.policy_passed = result["policy_passed"]
     rec.is_stale = False
     req.status = "PENDING_APPROVAL" if result["policy_passed"] and recommended else "NEEDS_REVIEW"
-    log_event(db, request_id, "ANALYSIS_COMPLETED", "Procurement analysis completed.", actor=user.email, details={"policy_passed": result["policy_passed"], "ranked_quotes": result["ranked_quotes"]})
+    log_event(db, request_id, "ANALYSIS_COMPLETED", "Procurement analysis completed.", actor=user.email, details={"policy_passed": result["policy_passed"], "risk_findings": result["risk_findings"], "ranked_quotes": result["ranked_quotes"]})
     db.commit()
     db.refresh(rec)
-    return {"request_id": request_id, "status": req.status, "policy_passed": result["policy_passed"], "policy_checks": result["policy_checks"], "recommendation": recommendation_dict(rec), "quotes": result["ranked_quotes"]}
+    return {"request_id": request_id, "status": req.status, "policy_passed": result["policy_passed"], "policy_checks": result["policy_checks"], "risk_findings": result["risk_findings"], "recommendation": recommendation_dict(rec), "quotes": result["ranked_quotes"]}
 
 
 @router.post("/purchase-requests/{request_id}/approval")

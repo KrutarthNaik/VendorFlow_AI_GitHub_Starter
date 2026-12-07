@@ -37,6 +37,7 @@ def migrate_supplier_profiles() -> None:
             },
             "recommendations": {
                 "is_stale": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "risk_findings": "JSON NOT NULL DEFAULT '[]'",
             },
             "supplier_performance": {
                 "supplier_id": "INTEGER REFERENCES suppliers(id)",

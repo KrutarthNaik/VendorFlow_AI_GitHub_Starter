@@ -50,9 +50,10 @@ export type QuoteReviewPayload = {
   source_document_checked: true; currency: 'INR'|'USD'|'EUR'; subtotal: number; tax_amount: number; shipping_amount: number; total_amount: number;
   delivery_days: number; warranty_months: number; specification_match: number; gst_type: Quote['gst_type']; supplier_gstin: string;
 }
+export type QuotationRiskFinding = {risk_type:string;severity:'low'|'medium'|'high';quote_id:number|null;vendor_name:string;evidence:Record<string,unknown>;explanation:string;corrective_action:string;blocking:boolean}
 export type Recommendation = {
   id: number; recommended_quote_id: number | null; score_total: number; score_breakdown: Record<string, number>;
-  explanation: string; risks: string[]; policy_passed: boolean; is_stale:boolean;
+  explanation: string; risks: string[]; risk_findings?:QuotationRiskFinding[]; policy_passed: boolean; is_stale:boolean;
 }
 export type PurchaseRequest = {
   id: number; request_number: string; title: string; description: string; category: string; quantity: number;
@@ -61,7 +62,7 @@ export type PurchaseRequest = {
   quotes_count: number; approvals_count:number; recommendation: Recommendation | null; purchase_order: {id:number; supplier_id:number|null; po_number: string; vendor_name: string; total_amount: number; currency: string; status: string} | null;
 }
 export type AnalysisQuote = {quote_id:number;vendor_name:string;total_amount:number;currency:string;delivery_days:number;warranty_months:number;score:number;score_breakdown:Record<string,number>;eligible:boolean}
-export type Analysis = { request_id: number; status: string; policy_passed: boolean; policy_checks: {name: string; passed: boolean; detail: string}[]; recommendation: Recommendation; quotes: AnalysisQuote[] }
+export type Analysis = { request_id: number; status: string; policy_passed: boolean; policy_checks: {name: string; passed: boolean; detail: string}[]; risk_findings?:QuotationRiskFinding[]; recommendation: Recommendation; quotes: AnalysisQuote[] }
 export type Audit = {id:number; actor:string; event_type:string; message:string; details:Record<string, unknown>; created_at:string}
 export type SupplierProfile = {id:number; name:string; vendor_name:string; contact_name:string; email:string; phone:string; address:string; tax_identifier:string; category:string; is_active:boolean; notes:string; created_at:string|null; updated_at:string|null}
 export type SupplierPerformance = {id:number; purchase_order_id:number; supplier_id:number|null; vendor_name:string; on_time:boolean; specification_matched:boolean; quality_rating:number|null; notes:string; created_at:string}

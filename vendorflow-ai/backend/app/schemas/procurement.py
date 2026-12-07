@@ -113,6 +113,7 @@ class AnalysisOut(BaseModel):
     status: str
     policy_passed: bool
     policy_checks: list[dict]
+    risk_findings: list[dict] = Field(default_factory=list)
     recommendation: dict | None
     quotes: list[dict]
 
