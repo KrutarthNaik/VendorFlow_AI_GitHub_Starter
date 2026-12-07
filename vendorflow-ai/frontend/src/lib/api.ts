@@ -40,6 +40,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export type Quote = {
   id: number; vendor_id?:number|null; supplier_id?: number|null; vendor_name: string; original_filename: string; currency: string; total_amount: number;
+  document_hash?: string|null; extraction_method?:string; field_evidence?:Record<string,{source_text?:string;page_number?:number|null;extraction_method?:string;verified_by?:string;verified_at?:string}>;
   subtotal: number; subtotal_reported: boolean; tax_amount: number; tax_amount_reported: boolean; gst_type: 'IGST'|'CGST_SGST'|'UNSPECIFIED';
   supplier_gstin: string|null; shipping_amount: number; shipping_amount_reported: boolean; total_amount_reported: boolean; components_match_total: boolean|null;
   delivery_days: number; warranty_months: number; specification_match: number; needs_review: boolean; field_sources: Record<string,string>;

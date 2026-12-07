@@ -73,6 +73,7 @@
 .quote-source-confirm{display:flex;align-items:center;gap:7px;font-size:10px;color:#344255}
 .quote-source-confirm input{accent-color:#167b70}
 .quote-review-error{font-size:10px;color:#b3483e}
+.extraction-status{display:inline-flex;width:max-content;margin-top:4px;padding:3px 6px;border-radius:999px;background:#edf5f3;color:#35736a;font-size:9px;font-weight:600}.field-evidence{display:block;color:#667585;font-size:9px;line-height:1.4;overflow-wrap:anywhere}.field-evidence.missing{color:#ad594d;font-weight:600}
 .workflow-actions .primary-button:disabled{opacity:.5;cursor:not-allowed;filter:grayscale(.35);box-shadow:none}
 .auth-loading,.auth-page{min-height:100vh;display:flex;align-items:center;justify-content:center}
 .auth-loading{gap:10px;color:#647183;font-size:13px}
